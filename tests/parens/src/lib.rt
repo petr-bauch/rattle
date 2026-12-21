@@ -1,0 +1,50 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+#![targets("x86_64-linux")]
+
+/// Whether `open` and `close` form a matching bracket pair, by byte value:
+/// `'(' = 40`, `')' = 41`, `'[' = 91`, `']' = 93`, `'{' = 123`,
+/// `'}' = 125`.
+#[total]
+fn matches_code(opener: u8, close: u8) -> bool
+    ensures { result ≡ specs.matches opener close }
+{
+    (opener == 40 && close == 41)
+        || (opener == 91 && close == 93)
+        || (opener == 123 && close == 125)
+}
+
+/// LeetCode 20: whether a string of brackets is correctly matched.
+///
+/// The input is taken as bytes. A stack holds the openings not yet
+/// closed; an opening byte pushes, and a closing byte must match the
+/// stack top. The string is valid when the scan never fails and the
+/// stack ends empty.
+#[total]
+pub fn is_valid(s: &[u8]) -> bool
+    ensures { result ≡ specs.accept s.now }
+{
+    let mut stack: Vec<u8> = Vec::new();
+    let mut i = 0;
+    while i < s.len() {
+        let b = s[i];
+        if b == 40 || b == 91 || b == 123 {
+            stack.push(b);
+        } else {
+            match stack.pop() {
+                Some(t) => {
+                    if matches_code(t, b) {
+                    } else {
+                        return false;
+                    }
+                }
+                None => {
+                    return false;
+                }
+            }
+        }
+        i += 1;
+    }
+    stack.is_empty()
+}

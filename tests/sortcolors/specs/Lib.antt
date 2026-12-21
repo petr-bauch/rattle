@@ -1,0 +1,71 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- LeetCode 75 specification: regions of constant value, non-decreasing
+-- order, and permutation.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌*◌, ◌*ℤ◌, ◌+◌,
+    ◌++◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse, ◌++◌
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- A permutation of two lists of numbers.
+abbrev pub is_perm : List ℕ → List ℕ → Type 0
+is_perm xs ys = Perm xs ys
+
+-- Every entry is one of the three colours.
+abbrev pub within2 : List ℕ → Type 0
+within2 xs = (i x : ℕ) → get_elem? xs i ≡ Some x → x ≤ 2
+
+-- Non-decreasing: an earlier entry is never larger than a later one.
+abbrev pub sorted : List ℕ → Type 0
+sorted xs =
+  (i j : ℕ) (x y : ℕ) → i < j → get_elem? xs i ≡ Some x → get_elem? xs j ≡ Some y → x ≤ y
+
+-- Every entry in `[lo, hi)` is `v`.
+abbrev pub all_in : ℕ → ℕ → ℕ → List ℕ → Type 0
+all_in lo hi v xs =
+  (i x : ℕ) → lo ≤ i → i < hi → get_elem? xs i ≡ Some x → x ≡ v
+
+-- Swapping two entries of `cur` keeps it a permutation of `old`.
+pub perm_swap : (cur old : List ℕ) (i j x y : ℕ)
+  → Perm cur old → get_elem? cur i ≡ Some x → get_elem? cur j ≡ Some y
+  → Perm (set (set cur i y) j x) old
+perm_swap cur old i j x y hp hi hj = Perm.trans (swap_permutes cur i j hi hj) hp
+
+-- Three constant regions in order 0, 1, 2 make the list sorted.
+pub sorted_of_three : (xs : List ℕ) (lo mid : ℕ)
+  → all_in 0 lo 0 xs → all_in lo mid 1 xs → all_in mid (length xs) 2 xs
+  → sorted xs
+sorted_of_three xs lo mid h0 h1 h2 i j x y hij hx hy =
+  let cj : (j < lo) ⊎ (lo ≤ j) = omega in
+  elim cj [
+    inl hj ↦ grind (h0 i x (omega) (omega only (hij, hj)) hx)
+  | inr hj2 ↦
+    let ci : (i < lo) ⊎ (lo ≤ i) = omega in
+    elim ci [
+      inl hi ↦ grind (h0 i x (omega) hi hx)
+    | inr hi2 ↦
+      let cjk : (j < mid) ⊎ (mid ≤ j) = omega in
+      elim cjk [
+        inl hjk ↦ grind (h1 i x hi2 (omega only (hij, hjk)) hx, h1 j y hj2 hjk hy)
+      | inr hjk ↦
+        let hilt : i < length xs = grind (elements, lengths, hx) in
+        let hjlt : j < length xs = grind (elements, lengths, hy) in
+        let ci2 : (i < mid) ⊎ (mid ≤ i) = omega in
+        elim ci2 [
+          inl hi2m ↦ grind (h1 i x hi2 hi2m hx, h2 j y hjk hjlt hy)
+        | inr hi2m ↦ grind (h2 i x hi2m hilt hx, h2 j y hjk hjlt hy)
+        ]
+      ]
+    ]
+  ]

@@ -1,0 +1,116 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- LeetCode 322 specification: amounts lumpable from coin denominations,
+-- by how many coins, stated inductively; and what an optimal DP entry is.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌&&◌, ◌%◌, ◌*◌, ◌*ℤ◌, ◌+◌,
+    ◌++◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set, take-append-drop
+from std.List use Perm, append-nil, append_assoc, map, reverse, ◌++◌
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- The `u32` maximum, used as "cannot be made".
+abbrev pub inf : ℕ
+inf = 4294967295
+
+-- Every denomination is positive.
+abbrev pub positive : List ℕ → Type 0
+positive cs = (i c : ℕ) → get_elem? cs i ≡ Some c → 0 < c
+
+-- `amount` is a sum of `k` coins from `cs`. The last coin used is the
+-- outermost `extend` step.
+pub data CanMake (cs : List ℕ) : ℕ → ℕ → Type 0 where
+  base : CanMake cs 0 0
+  extend : (i c a k : ℕ) → get_elem? cs i ≡ Some c → CanMake cs a k → CanMake cs (a + c) (suc k)
+
+pub can_base : (cs : List ℕ) → CanMake cs 0 0
+can_base cs = base
+
+pub can_extend : (cs : List ℕ) (i c a k : ℕ)
+  → get_elem? cs i ≡ Some c → CanMake cs a k → CanMake cs (a + c) (suc k)
+can_extend cs i c a k hc hsub = extend i c a k hc hsub
+
+-- A made amount needs no more coins than its value, when every coin is
+-- positive: induction on the derivation.
+pub can_le : (cs : List ℕ) → positive cs → (a k : ℕ) → CanMake cs a k → k ≤ a
+can_le cs hpos a k (base) = omega
+can_le cs hpos a k (extend i c aa kk hc hsub) =
+  let ih : kk ≤ aa = can_le cs hpos aa kk hsub in
+  let hcpos : 0 < c = hpos i c hc in
+  omega (ih, hcpos)
+
+-- Inversion: a made amount is either 0 by no coins, or one coin beyond
+-- a smaller made amount.
+pub can_inv : (cs : List ℕ) (a k : ℕ) → CanMake cs a k
+  → (a ≡ 0 × k ≡ 0) ⊎ ((i c aa kk : ℕ) × get_elem? cs i ≡ Some c
+      × CanMake cs aa kk × a ≡ aa + c × k ≡ suc kk)
+can_inv cs a k (base) = inl (refl, refl)
+can_inv cs a k (extend i c aa kk hc hsub) = inr (i, c, aa, kk, hc, hsub, refl, refl)
+
+-- `dp x` is optimal: no making of `x` uses fewer coins, and a finite
+-- entry is itself a making.
+abbrev pub opt_at : List ℕ → List ℕ → ℕ → Type 0
+opt_at cs dp x =
+  (d : ℕ) → get_elem? dp x ≡ Some d
+    → ((k : ℕ) → CanMake cs x k → d ≤ k) × (d ≡ inf ⊎ CanMake cs x d)
+
+-- Extending the processed coins by the next one: the candidate bound
+-- for all but the newest coin is the old bound; for the newest coin it
+-- is supplied separately.
+pub cand_next : (cs dp : List ℕ) (a j d : ℕ)
+  → ((jj c e : ℕ) → jj < j → get_elem? cs jj ≡ Some c → c ≤ a
+      → get_elem? dp (a - c) ≡ Some e → e ≢ inf → d ≤ e + 1)
+  → ((c e : ℕ) → get_elem? cs j ≡ Some c → c ≤ a
+      → get_elem? dp (a - c) ≡ Some e → e ≢ inf → d ≤ e + 1)
+  → (jj c e : ℕ) → jj < j + 1 → get_elem? cs jj ≡ Some c → c ≤ a
+      → get_elem? dp (a - c) ≡ Some e → e ≢ inf → d ≤ e + 1
+cand_next cs dp a j d hold hcur jj c e hjj hc hca he hne =
+  let hsplit : jj < j ⊎ jj ≡ j = omega (hjj) in
+  elim hsplit [
+    inl hlt ↦ hold jj c e hlt hc hca he hne
+  | inr heq ↦ hcur c e (grind only (heq, hc)) hca he hne
+  ]
+
+-- From inner-loop facts at `a` (every processed coin's candidate is a
+-- bound, and the entry is `inf` or a making), `dp[a]` is optimal.
+pub opt_at_of_candidates : (cs dp : List ℕ) (a d : ℕ)
+  → positive cs → 0 < a → a < inf → a < length dp
+  → ((x : ℕ) → x < a → opt_at cs dp x)
+  → ((jj c e : ℕ) → jj < length cs → get_elem? cs jj ≡ Some c → c ≤ a
+      → get_elem? dp (a - c) ≡ Some e → e ≢ inf → d ≤ e + 1)
+  → get_elem? dp a ≡ Some d → (d ≡ inf ⊎ CanMake cs a d)
+  → opt_at cs dp a
+opt_at_of_candidates cs dp a d hpos ha0 hainf hlen hopt hcand hd hatt dd hdd =
+  let hdeq : dd ≡ d = grind (hdd, hd) in
+  (λ k hk.
+    let hinv = can_inv cs a k hk in
+    elim hinv [
+      inl h0 ↦ absurd (omega only (h0.0, ha0))
+    | inr hex ↦
+      let hcpos : 0 < hex.1 = hpos hex.0 hex.1 hex.4 in
+      let haa : hex.2 < a = omega (hex.6, hcpos) in
+      let he_lt : hex.2 < length dp = omega (haa, hlen) in
+      let (e, he) = has_some dp hex.2 he_lt in
+      let ho = hopt hex.2 haa e he in
+      let hele : e ≤ hex.3 = ho.0 hex.3 hex.5 in
+      let hkle : hex.3 ≤ hex.2 = can_le cs hpos hex.2 hex.3 hex.5 in
+      let hene : e ≢ inf =
+        λ hinf. absurd (omega only (hele, hkle, haa, hainf, hinf)) in
+      let hac : a - hex.1 ≡ hex.2 = omega (hex.6) in
+      let he2 : get_elem? dp (a - hex.1) ≡ Some e = grind only (hac, he) in
+      let hilt : hex.0 < length cs = grind (elements, lengths, hex.4) in
+      let hdcand : d ≤ e + 1 =
+        hcand hex.0 hex.1 e hilt hex.4 (omega (hex.6, hcpos)) he2 hene in
+      omega (hdcand, hele, hex.7, hdeq)
+    ],
+  grind only (hdeq, hatt))
+

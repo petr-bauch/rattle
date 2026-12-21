@@ -1,0 +1,52 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- LeetCode 121 specification: the best one-transaction profit over a
+-- price list, as a fold that carries the running minimum.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌*◌, ◌*ℤ◌, ◌+◌,
+    ◌++◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- The `u32` maximum, used as "no price seen yet".
+abbrev pub inf : ℕ
+inf = 4294967295
+
+-- The running minimum after processing a list, starting from `m`.
+abbrev pub mn : ℕ → List ℕ → ℕ
+mn m [] = m
+mn m (p ∷ ps) = mn (min m p) ps
+
+-- The best profit after processing a list, starting from running
+-- minimum `m` and best-so-far `b`.
+abbrev pub bst : ℕ → ℕ → List ℕ → ℕ
+bst _ b [] = b
+bst m b (p ∷ ps) = bst (min m p) (max b (p - m)) ps
+
+-- The maximum one-transaction profit over the whole list.
+abbrev pub max_profit : List ℕ → ℕ
+max_profit xs = bst inf 0 xs
+
+-- Appending one price lowers the running minimum to the smaller of the
+-- old minimum and the new price.
+pub mn_append_singleton : (m : ℕ) (xs : List ℕ) (p : ℕ)
+  → mn m (xs ++ [ p ]) ≡ min (mn m xs) p
+mn_append_singleton m [] p = refl
+mn_append_singleton m (x ∷ xs) p = mn_append_singleton (min m x) xs p
+
+-- Appending one price raises the best profit to the larger of the old
+-- best and the profit from selling at the new price.
+pub bst_append_singleton : (m b : ℕ) (xs : List ℕ) (p : ℕ)
+  → bst m b (xs ++ [ p ]) ≡ max (bst m b xs) (p - mn m xs)
+bst_append_singleton m b [] p = refl
+bst_append_singleton m b (x ∷ xs) p = bst_append_singleton (min m x) (max b (x - m)) xs p

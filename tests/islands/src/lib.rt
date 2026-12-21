@@ -1,0 +1,263 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+#![targets("x86_64-linux")]
+
+ghost { from native.List use get_elem? as item_at };
+
+/// A zero-filled labelling grid with the same shape as `grid`.
+#[total]
+fn make_labels(grid: &[Vec<u8>]) -> Vec<Vec<usize>>
+    ensures shape { specs.same_rows result grid.now }
+    ensures zero { (p : ℕ × ℕ) → specs.label_of result p ≡ 0 }
+{
+    let mut labels: Vec<Vec<usize>> = Vec::new();
+    let mut r = 0;
+    while r < grid.len() {
+        let mut row: Vec<usize> = Vec::new();
+        let mut c = 0;
+        while c < grid[r].len() {
+            row.push(0);
+            c += 1;
+        }
+        labels.push(row);
+        r += 1;
+    }
+    labels
+}
+
+/// If `(nr, nc)` is unlabelled land, labels it `id` and pushes it.
+#[total]
+fn expand_one(
+    grid: &[Vec<u8>],
+    labels: &mut Vec<Vec<usize>>,
+    stack: &mut Vec<(usize, usize)>,
+    nr: usize,
+    nc: usize,
+    id: usize,
+    width: usize,
+    rows: usize,
+)
+    requires rect { specs.rectangular grid.now }
+    requires len { rows ≡ length grid.now }
+    requires shape { specs.same_rows labels.old grid.now }
+    requires width { width ≡ specs.width grid.now }
+    requires idpos { 0 < id }
+    requires bounds { nr < rows × nc < width }
+    ensures neigh1 {
+        specs.landb grid.now nr nc ≡ true
+          → specs.label_of labels.old (nr, nc) ≡ 0
+          → specs.label_of labels.new (nr, nc) ≡ id
+    }
+    ensures memnew1 {
+        specs.landb grid.now nr nc ≡ true
+          → specs.label_of labels.old (nr, nc) ≡ 0
+          → specs.mem_pair stack.new (nr, nc) ≡ true
+    }
+    ensures other1 {
+        (p : ℕ × ℕ) → p ≢ (nr, nc)
+          → specs.label_of labels.new p ≡ specs.label_of labels.old p
+    }
+    ensures stackmem1 {
+        (w : ℕ × ℕ) → specs.mem_pair stack.old w ≡ true → specs.mem_pair stack.new w ≡ true
+    }
+    ensures pres1 {
+        (p : ℕ × ℕ) → specs.label_of labels.old p ≢ 0
+          → specs.label_of labels.new p ≡ specs.label_of labels.old p
+    }
+    ensures land1 {
+        specs.mem_pair stack.new (nr, nc) ≡ true
+          → specs.mem_pair stack.old (nr, nc) ≡ false
+          → specs.landb grid.now nr nc ≡ true
+    }
+    ensures gain1 {
+        (w : ℕ × ℕ) → specs.mem_pair stack.new w ≡ true
+          → specs.mem_pair stack.old w ≡ true
+            ⊎ (w ≡ (nr, nc) × specs.landb grid.now nr nc ≡ true
+              × specs.label_of labels.old (nr, nc) ≡ 0)
+    }
+    ensures changed1 {
+        specs.label_of labels.new (nr, nc) ≢ specs.label_of labels.old (nr, nc)
+          → specs.landb grid.now nr nc ≡ true × specs.label_of labels.old (nr, nc) ≡ 0
+    }
+    ensures prefix1 {
+        (i : ℕ) (w : ℕ × ℕ) → item_at stack.old i ≡ Some w
+          → item_at stack.new i ≡ Some w
+    }
+    ensures shape1 { specs.same_rows labels.new labels.old }
+    ensures count1 {
+        specs.count_lab labels.new + length stack.old
+          ≡ specs.count_lab labels.old + length stack.new
+    }
+{
+    if grid[nr][nc] == 49 {
+        if labels[nr][nc] == 0 {
+            labels[nr][nc] = id;
+            stack.push((nr, nc));
+        }
+    }
+}
+
+/// Pushes every unlabelled land neighbour of `(r, c)` onto the stack,
+/// labelling it `id`. Neighbours keep their old label otherwise.
+#[total]
+fn expand_cell(
+    grid: &[Vec<u8>],
+    labels: &mut Vec<Vec<usize>>,
+    stack: &mut Vec<(usize, usize)>,
+    r: usize,
+    c: usize,
+    id: usize,
+    width: usize,
+    rows: usize,
+)
+    requires rect { specs.rectangular grid.now }
+    requires len { rows ≡ length grid.now }
+    requires shape { specs.same_rows labels.old grid.now }
+    requires width { width ≡ specs.width grid.now }
+    requires idpos { 0 < id }
+    requires bounds { r < rows × c < width }
+    ensures neigh {
+        (v : ℕ × ℕ) → specs.adjb (r, c) v ≡ true
+          → specs.landb grid.now v.0 v.1 ≡ true
+          → specs.label_of labels.old v ≡ 0
+          → specs.label_of labels.new v ≡ id
+    }
+    ensures other {
+        (p : ℕ × ℕ) → p ≢ (r - 1, c) → p ≢ (r + 1, c) → p ≢ (r, c - 1) → p ≢ (r, c + 1)
+          → specs.label_of labels.new p ≡ specs.label_of labels.old p
+    }
+    ensures memnew {
+        (v : ℕ × ℕ) → specs.adjb (r, c) v ≡ true
+          → specs.landb grid.now v.0 v.1 ≡ true
+          → specs.label_of labels.old v ≡ 0
+          → specs.mem_pair stack.new v ≡ true
+    }
+    ensures stackmem {
+        (w : ℕ × ℕ) → specs.mem_pair stack.old w ≡ true → specs.mem_pair stack.new w ≡ true
+    }
+    ensures count {
+        specs.count_lab labels.new + length stack.old
+          ≡ specs.count_lab labels.old + length stack.new
+    }
+    ensures pres {
+        (p : ℕ × ℕ) → specs.label_of labels.old p ≢ 0
+          → specs.label_of labels.new p ≡ specs.label_of labels.old p
+    }
+    ensures pushed {
+        (w : ℕ × ℕ) → specs.mem_pair stack.new w ≡ true
+          → specs.mem_pair stack.old w ≡ true
+            ⊎ (specs.adjb (r, c) w ≡ true × specs.landb grid.now w.0 w.1 ≡ true
+              × specs.label_of labels.old w ≡ 0)
+    }
+    ensures prefix {
+        (i : ℕ) (w : ℕ × ℕ) → item_at stack.old i ≡ Some w
+          → item_at stack.new i ≡ Some w
+    }
+    ensures shape { specs.same_rows labels.new labels.old }
+    ensures changed {
+        (p : ℕ × ℕ) → specs.label_of labels.new p ≢ specs.label_of labels.old p
+          → specs.adjb (r, c) p ≡ true × specs.landb grid.now p.0 p.1 ≡ true
+            × specs.label_of labels.old p ≡ 0
+    }
+{
+    if r > 0 {
+        expand_one(grid, labels, stack, r - 1, c, id, width, rows);
+    }
+    if r + 1 < rows {
+        expand_one(grid, labels, stack, r + 1, c, id, width, rows);
+    }
+    if c > 0 {
+        expand_one(grid, labels, stack, r, c - 1, id, width, rows);
+    }
+    if c + 1 < width {
+        expand_one(grid, labels, stack, r, c + 1, id, width, rows);
+    }
+}
+
+/// Labels the whole island containing `(sr, sc)` with `id`, by an
+/// explicit stack. Cells are labelled when pushed.
+#[total]
+fn flood(
+    grid: &[Vec<u8>],
+    labels: &mut Vec<Vec<usize>>,
+    sr: usize,
+    sc: usize,
+    id: usize,
+    width: usize,
+    rows: usize,
+)
+    requires rect { specs.rectangular grid.now }
+    requires len { rows ≡ length grid.now }
+    requires shape { specs.same_rows labels.old grid.now }
+    requires width { width ≡ specs.width grid.now }
+    requires idpos { 0 < id }
+    requires bounds { sr < rows × sc < width }
+    requires src { specs.landb grid.now sr sc ≡ true × specs.label_of labels.old (sr, sc) ≡ 0 }
+    requires idfresh { (p : ℕ × ℕ) → specs.label_of labels.old p ≢ id }
+    requires unreachable {
+        (p : ℕ × ℕ) → specs.label_of labels.old p ≢ 0
+          → specs.connb grid.now (sr, sc) p ≡ false
+    }
+    ensures flooded {
+        (p : ℕ × ℕ) → (specs.label_of labels.new p ≡ id
+          ↔ (specs.label_of labels.old p ≡ 0
+            × specs.landb grid.now p.0 p.1 ≡ true
+            × specs.connb grid.now (sr, sc) p ≡ true))
+    }
+    ensures old {
+        (p : ℕ × ℕ) → specs.label_of labels.old p ≢ 0
+          → specs.label_of labels.new p ≡ specs.label_of labels.old p
+    }
+    ensures bound {
+        (p : ℕ × ℕ) → specs.label_of labels.new p ≢ 0
+          → specs.label_of labels.new p ≡ id ⊎ specs.label_of labels.new p ≡ specs.label_of labels.old p
+    }
+    ensures shape { specs.same_rows labels.new labels.old }
+{
+    labels[sr][sc] = id;
+    let mut stack: Vec<(usize, usize)> = Vec::new();
+    stack.push((sr, sc));
+    let mut done = 0;
+    while done < stack.len() {
+        let (r, c) = stack[done];
+        done += 1;
+        expand_cell(grid, labels, &mut stack, r, c, id, width, rows);
+    }
+}
+
+/// LeetCode 200: the number of islands in a grid of `'1'` (land) and
+/// `'0'` (water) bytes, where land connects in the four cardinal
+/// directions. The grid is rectangular.
+#[total]
+pub fn count_islands(grid: &[Vec<u8>]) -> usize
+    requires { specs.rectangular grid.now }
+    requires cells { specs.cells_fits grid.now }
+    ensures { result ≡ specs.count_islands grid.now }
+{
+    let rows = grid.len();
+    if rows == 0 {
+        return 0;
+    }
+    if grid[0].len() == 0 {
+        return 0;
+    }
+    let mut labels = make_labels(grid);
+    let mut count: usize = 0;
+    let mut r = 0;
+    let mut c = 0;
+    while r < rows {
+        if grid[r][c] == 49 {
+            if labels[r][c] == 0 {
+                count += 1;
+                flood(grid, &mut labels, r, c, count, grid[r].len(), rows);
+            }
+        }
+        c += 1;
+        if c >= grid[r].len() {
+            r += 1;
+            c = 0;
+        }
+    }
+    count
+}
