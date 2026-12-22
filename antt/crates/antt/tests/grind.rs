@@ -198,6 +198,36 @@ fn report(tag: &str, text: &str) -> BTreeMap<String, (String, String, String)> {
     declarations.iter().map(of).collect()
 }
 
+/// Like `report`, with extra environment for the `antt` process (e.g. `ANTT_CONCISE_GOALS`).
+fn report_env(
+    tag: &str,
+    text: &str,
+    envs: &[(&str, &str)],
+) -> BTreeMap<String, (String, String, String)> {
+    let out = run_with_env(
+        &["report"],
+        tag,
+        &[("Lib.antt", &format!("{HEAD}{text}"))],
+        envs,
+    );
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).expect("stdout is JSON");
+    let text = |v: &serde_json::Value| {
+        let words = v.as_str().unwrap_or("").split_whitespace();
+        words.collect::<Vec<_>>().join(" ")
+    };
+    let declarations = doc["declarations"].as_array().expect("declarations");
+    let of = |d: &serde_json::Value| {
+        let first = &d["errors"][0];
+        let said = (
+            text(&d["status"]),
+            text(&first["matter"]["code"]),
+            text(&first["message"]),
+        );
+        (text(&d["name"]), said)
+    };
+    declarations.iter().map(of).collect()
+}
+
 /// The kernel's steps for each declaration that is admitted.
 fn kernel_steps(tag: &str, text: &str) -> BTreeMap<String, u64> {
     steps_of("kernel", tag, text)
@@ -225,6 +255,15 @@ fn run_as(command: &str, tag: &str, files: &[(&str, &str)]) -> std::process::Out
 }
 
 fn run_with(words: &[&str], tag: &str, files: &[(&str, &str)]) -> std::process::Output {
+    run_with_env(words, tag, files, &[])
+}
+
+fn run_with_env(
+    words: &[&str],
+    tag: &str,
+    files: &[(&str, &str)],
+    envs: &[(&str, &str)],
+) -> std::process::Output {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
         .canonicalize()
@@ -251,6 +290,7 @@ fn run_with(words: &[&str], tag: &str, files: &[(&str, &str)]) -> std::process::
             tmp.join(format!("grind-cache-{}", std::process::id())),
         )
         .env("ANTT_CACHE_DEBUG", "1")
+        .envs(envs.iter().copied())
         .args(words)
         .arg(dir.join("Lib.antt"))
         .output()
@@ -2044,6 +2084,28 @@ u : (f : ℕ → ℕ) ({names} : ℕ) → 5 ≤ x13 → f ({sum}) + x0 ≡ {sum}
         words.contains(" at `f (") && words.contains("`x13` = `"),
         "{words}"
     );
+}
+
+/// `ANTT_CONCISE_GOALS=1` clips a long refusal (fewer rows, shorter terms); an empty value is off.
+#[test]
+fn concise_refusals_are_shorter() {
+    let far: String = (0..14).map(|i| format!("f {i} ≤ 3 → ")).collect();
+    let long = vec!["sealed a"; 30].join(" + ");
+    let text = format!(
+        "t : (f : ℕ → ℕ) (a b : ℕ) → {far}f ({long}) ≤ 3 → sealed b ≤ 3\nt f a b = grind arith\n"
+    );
+    let full = report("concise-off", &text)["t"].2.clone();
+    let concise = report_env("concise-on", &text, &[("ANTT_CONCISE_GOALS", "1")])["t"]
+        .2
+        .clone();
+    let empty = report_env("concise-empty", &text, &[("ANTT_CONCISE_GOALS", "")])["t"]
+        .2
+        .clone();
+    assert!(
+        concise.len() < full.len(),
+        "concise: {concise}\nfull: {full}"
+    );
+    assert_eq!(empty, full);
 }
 
 /// A shut definition in the goal or in a hypothesis is tried on an `unfolding` line; in a signature, where no line serves, it is named.
@@ -6414,7 +6476,10 @@ fn under_a_probe_the_remarks_stand_in_the_goals_block() {
     let said = String::from_utf8_lossy(&out.stdout) + String::from_utf8_lossy(&out.stderr);
     // (the untaken hypotheses stand in the refusal itself, in a probe too; the
     // blank-argument remark stays on its own line in the goal's block)
-    assert!(said.contains("the first search took no instance of `h`"), "{said}");
+    assert!(
+        said.contains("the first search took no instance of `h`"),
+        "{said}"
+    );
     assert!(said.contains("\n  this tactic doesn't see"), "{said}");
 }
 

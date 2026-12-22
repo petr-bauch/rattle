@@ -18,11 +18,13 @@ use crate::omega::kit::{K, Numerals};
 use antt_values::cube::FIELDS;
 use antt_values::{Cx, DefId, Entry, Name, Node, Scope, Set, Tag, Val, View};
 
-/// Whether refusals are shown concisely (`ANTT_CONCISE_GOALS` set and not `0`): fewer terms, clipped
-/// shorter. The default (unset) keeps the full showing.
+/// Whether refusals are shown concisely (`ANTT_CONCISE_GOALS` set to a non-empty value other than
+/// `0`): fewer terms, clipped shorter. The default (unset) keeps the full showing.
 fn concise() -> bool {
     static CONCISE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *CONCISE.get_or_init(|| std::env::var_os("ANTT_CONCISE_GOALS").is_some_and(|v| v != "0"))
+    *CONCISE.get_or_init(|| {
+        std::env::var_os("ANTT_CONCISE_GOALS").is_some_and(|v| !v.is_empty() && v != "0")
+    })
 }
 
 /// A term above `long()` nodes is left out, one up to `short()` counts as short, and so many bytes of a
@@ -36,8 +38,15 @@ fn short() -> u32 {
 fn bytes() -> u32 {
     if concise() { 120 } else { 400 }
 }
-/// A call that stands for a match is shown up to so many nodes.
-const CALL: u32 = 60;
+/// A call that stands for a match is shown up to so many nodes. In concise mode this is `long()`,
+/// so a call is never kept here only to be dropped as long downstream.
+fn call() -> u32 {
+    if concise() { long() } else { 60 }
+}
+
+/// How many nodes a goal's part may have and still feed `@parts`. Diagnostics for follow-ups, so
+/// concise mode does not lower it (dropping `@parts` would change what `search` can say next).
+const PART_MAX: u32 = 300;
 /// How many values are handed over, and how many terms that were not looked into.
 fn rows() -> usize {
     if concise() { 4 } else { 24 }
@@ -125,7 +134,7 @@ impl Search<'_, '_, '_> {
                 head = self.kid(head, 0);
             }
             match self.head(head) {
-                Head::Elim(_) if self.size_shown(shown, CALL).0 <= CALL => shown,
+                Head::Elim(_) if self.size_shown(shown, call()).0 <= call() => shown,
                 Head::Code(..) => shown,
                 _ if self.kids(n).is_empty() => self.node(n).val,
                 _ => {
@@ -286,11 +295,12 @@ impl Search<'_, '_, '_> {
                 }
             }
             front.sort_by_key(|it| it.0);
-            if concise() && front.len() > rows() {
-                more += front.len() - rows();
-                front.truncate(rows());
-            }
             all.splice(0..0, front.into_iter().map(|it| it.1));
+            // In concise mode the combined showing is capped, the front (the goal's own terms) first.
+            if concise() && all.len() > rows() {
+                more += all.len() - rows();
+                all.truncate(rows());
+            }
         }
         (all, more)
     }
@@ -319,7 +329,7 @@ impl Search<'_, '_, '_> {
         let mut ty = self.tc.m.open(ty);
         if let (Says::Le(a, _) | Says::Eq(a, _), View::Call(d, lv, args)) =
             (self.says(goal.part), self.view(ty))
-            && self.size_shown(ty, CALL).0 > CALL
+            && self.size_shown(ty, call()).0 > call()
         {
             let (mut args, of) = (args.to_vec(), self.type_of(a));
             for side in args.iter_mut().rev().take(2) {
@@ -336,7 +346,7 @@ impl Search<'_, '_, '_> {
     /// The part of the goal, closed over the binders that the search has entered.
     pub fn part_closed(&mut self, goal: Goal) -> Option<Part> {
         let ty = self.ty(goal.part);
-        (self.size_shown(ty, long()).0 <= long()).then_some(())?;
+        (self.size_shown(ty, PART_MAX).0 <= PART_MAX).then_some(())?;
         let from = self.tc.cx.depth;
         let to = (self.tc.m.reach(ty, &mut Default::default())).clamp(from, self.cx.depth);
         let cx = self.tc.m.outer(self.cx, to);
