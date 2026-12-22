@@ -68,6 +68,7 @@ The tests run unverified programs, so we recommend running them in a sandbox. Th
 ```sh
 bazel test --define checked=off //...              # tests, and proofs of the logic, library and examples
 bazel test //compiler:proved //compiler:verdicts   # the compiler's own proofs
+(cd ../tests && bazel build //...)                # verified example crates, a separate Bazel module
 ```
 
 The `rattle` executable checks these proofs itself, and it is not verified since it links AnTT and musl. You can [recheck the backend's proofs](bootstrap/recheck/README.md) with AnTT alone.
