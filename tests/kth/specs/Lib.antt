@@ -16,20 +16,8 @@ from native.List use
     elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
 from std.List use Perm, append-nil, append_assoc, map, reverse
 use std.List.Perm
-from std.Path use ap, subst, sym, ◌∙◌
+from std.Path use ap, subst, subst⁻¹, sym, ◌∙◌
 pub from Rattle.lemmas.specs use all_ge, sortedb
-
--- The kth largest element (1-based): the element at index
--- `length xs - k` of the sorted list.
-abbrev pub kth_largest : List ℕ → ℕ → ℕ
-kth_largest xs k = get_or (isort xs) (length xs - k) 0
-
--- An element at the kth-largest index is the kth largest.
-pub kth_largest_of_get : (xs : List ℕ) (k v : ℕ)
-  → get_elem? (isort xs) (length xs - k) ≡ Some v → v ≡ kth_largest xs k
-kth_largest_of_get xs k v h =
-  let hlt : length xs - k < length (isort xs) = grind (elements, lengths, h) in
-  grind only (get_elem?-eq-get_or (isort xs) 0 hlt, h)
 
 -- Insertion sort: single-crate facts.
 -- Insert `x` into a list, before the first entry that is not less
@@ -130,3 +118,15 @@ isort_append_singleton [] x = refl
 isort_append_singleton (y ∷ ys) x =
   grind (isort_append_singleton ys x, ins_comm_sorted x y (isort ys) (isort_sorted ys))
 
+
+-- The kth largest element (1-based): the element at index
+-- `length xs - k` of the sorted list.
+abbrev pub kth_largest : List ℕ → ℕ → ℕ
+kth_largest xs k = get_or (isort xs) (length xs - k) 0
+
+-- An element at the kth-largest index is the kth largest.
+pub kth_largest_of_get : (xs : List ℕ) (k v : ℕ)
+  → get_elem? (isort xs) (length xs - k) ≡ Some v → v ≡ kth_largest xs k
+kth_largest_of_get xs k v h =
+  let hlt : length xs - k < length (isort xs) = grind (elements, lengths, h) in
+  grind only (get_elem?-eq-get_or (isort xs) 0 hlt, h)

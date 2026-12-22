@@ -18,44 +18,6 @@ from std.List use Perm, append-nil, append_assoc, map, reverse
 use std.List.Perm
 from std.Path use ap, subst, sym, ◌∙◌
 
--- The water trapped above bar `i`: the lower of the highest bar at or
--- to its left and at or to its right, less the bar itself.
-abbrev pub cell : List ℕ → ℕ → ℕ
-cell xs i = min (mx 0 (take (suc i) xs)) (mx 0 (drop i xs)) - get_or xs i 0
-
--- The total trapped rain water over a histogram.
-abbrev pub trap : List ℕ → ℕ
-trap xs = sumf (cell xs) (length xs)
-
--- The sum loop's invariant, with named components.
-pub record SumInv (i2 total : ℕ) (height left right : List ℕ) : Type 0 where
-  pub bound : i2 ≤ length height
-  pub total_eq : total ≡ sumf (cell height) i2
-  pub left_len : length left ≡ length height
-  pub right_len : length right ≡ length height
-  pub left_max : (j x : ℕ) → get_elem? left j ≡ Some x → x ≡ mx 0 (take (suc j) height)
-  pub right_max : (j x : ℕ) → get_elem? right j ≡ Some x → x ≡ mx 0 (drop j height)
-
--- The water above bar `i`, when the bar's height is known.
-pub cell_of_get : (xs : List ℕ) (i h : ℕ)
-  → get_elem? xs i ≡ Some h
-  → cell xs i ≡ min (mx 0 (take (suc i) xs)) (mx 0 (drop i xs)) - h
-cell_of_get xs i h he =
-  let hlt : i < length xs = grind (elements, lengths, he) in
-  grind only (get_elem?-eq-get_or xs 0 hlt, he)
-
--- A bar is no higher than the highest bar at or to its left, nor than
--- the highest at or to its right.
-pub height_le_left : (xs : List ℕ) (i h : ℕ)
-  → get_elem? xs i ≡ Some h → h ≤ mx 0 (take (suc i) xs)
-height_le_left xs i h he =
-  grind (take_next xs i he, mx_append_singleton)
-
-pub height_le_right : (xs : List ℕ) (i h : ℕ)
-  → get_elem? xs i ≡ Some h → h ≤ mx 0 (drop i xs)
-height_le_right xs i h he =
-  grind (drop_next, he, mx_ge_start)
-
 -- Folded maxima and sums over a prefix: rain-water facts.
 -- The maximum of a list of numbers, folded from a starting value `m`
 -- (0 for the maximum of the list itself).
@@ -106,3 +68,41 @@ sumf_mono f a (suc b) h =
   | inr heq ↦ grind (heq)
   ]
 
+
+-- The water trapped above bar `i`: the lower of the highest bar at or
+-- to its left and at or to its right, less the bar itself.
+abbrev pub cell : List ℕ → ℕ → ℕ
+cell xs i = min (mx 0 (take (suc i) xs)) (mx 0 (drop i xs)) - get_or xs i 0
+
+-- The total trapped rain water over a histogram.
+abbrev pub trap : List ℕ → ℕ
+trap xs = sumf (cell xs) (length xs)
+
+-- The sum loop's invariant, with named components.
+pub record SumInv (i2 total : ℕ) (height left right : List ℕ) : Type 0 where
+  pub bound : i2 ≤ length height
+  pub total_eq : total ≡ sumf (cell height) i2
+  pub left_len : length left ≡ length height
+  pub right_len : length right ≡ length height
+  pub left_max : (j x : ℕ) → get_elem? left j ≡ Some x → x ≡ mx 0 (take (suc j) height)
+  pub right_max : (j x : ℕ) → get_elem? right j ≡ Some x → x ≡ mx 0 (drop j height)
+
+-- The water above bar `i`, when the bar's height is known.
+pub cell_of_get : (xs : List ℕ) (i h : ℕ)
+  → get_elem? xs i ≡ Some h
+  → cell xs i ≡ min (mx 0 (take (suc i) xs)) (mx 0 (drop i xs)) - h
+cell_of_get xs i h he =
+  let hlt : i < length xs = grind (elements, lengths, he) in
+  grind only (get_elem?-eq-get_or xs 0 hlt, he)
+
+-- A bar is no higher than the highest bar at or to its left, nor than
+-- the highest at or to its right.
+pub height_le_left : (xs : List ℕ) (i h : ℕ)
+  → get_elem? xs i ≡ Some h → h ≤ mx 0 (take (suc i) xs)
+height_le_left xs i h he =
+  grind (take_next xs i he, mx_append_singleton)
+
+pub height_le_right : (xs : List ℕ) (i h : ℕ)
+  → get_elem? xs i ≡ Some h → h ≤ mx 0 (drop i xs)
+height_le_right xs i h he =
+  grind (drop_next, he, mx_ge_start)

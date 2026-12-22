@@ -24,7 +24,7 @@ from RattleGenerated.Prelude use
     ◌++◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
 from Rattle.core.specs.Lemmas.Unsafe.Elements use
     at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
-    swap_permutes, take_next
+    swap_permutes, take_at, take_next
 from native.List use
     elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set, take-length
 from std.List use Perm, append-nil, append_assoc, map, reverse
@@ -34,7 +34,7 @@ from native.List use take_of_length-le
 
 pub ruleset default_tactic =
   (auto, with_elements, with_lists, elements, lengths, has_predb_append_singleton,
-   has_predb_of_edge_mem, before_append_singleton, mem_b_append_inv eqb,
+   has_predb_of_edge_mem, before_append_singleton, mem_b_append_inv,
    take_next, take-length, append-nil, append_assoc, at_front)
 
 

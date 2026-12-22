@@ -135,6 +135,33 @@ abbrev pub sortedb : List ℕ → Bool
 sortedb [] = true
 sortedb (x ∷ xs) = all_ge x xs && sortedb xs
 
+-- Membership in a list of numbers, as a Bool test.
+abbrev pub memberb : List ℕ → ℕ → Bool
+memberb xs x = member eqb xs x
+
+-- An entry at a known index is a member.
+pub memberb_of_get : (xs : List ℕ) (i x : ℕ)
+  → get_elem? xs i ≡ Some x → memberb xs x ≡ true
+memberb_of_get xs i x h = member_of_get eqb xs x i x h grind
+
+-- A member stands at a known index.
+pub get_of_memberb : (xs : List ℕ) (x : ℕ)
+  → memberb xs x ≡ true → (i : ℕ) × get_elem? xs i ≡ Some x
+get_of_memberb [] x h = absurd (grind (elements, member_false eqb [] x (λ i y hi. absurd (grind (elements, hi))), h))
+get_of_memberb (y ∷ ys) x h =
+  elim (bool_cases (eqb y x)) [
+    inl hy ↦ (zero, grind only (elements, hy, h))
+  | inr hy ↦
+    let ih : (i : ℕ) × get_elem? ys i ≡ Some x =
+      get_of_memberb ys x (grind only (hy, h)) in
+    (suc ih.0, grind only (elements, ih.1))
+  ]
+
+-- Membership in a singleton pins the entry.
+pub memberb_singleton : (y x : ℕ) → memberb [ y ] x ≡ true → y ≡ x
+memberb_singleton y x h = grind only (h)
+
+
 -- Every entry of `xs ++ ys` is at least `a` exactly when both parts do.
 pub all_ge_append : (a : ℕ) (xs ys : List ℕ)
   → all_ge a (xs ++ ys) ≡ (all_ge a xs && all_ge a ys)
@@ -209,30 +236,4 @@ sortedb_take (suc n) (x ∷ xs) h =
   grind only (h, all_ge_take n x xs (grind only (h)),
     sortedb_take n xs (grind only (h)))
 
-
--- Membership in a list of numbers, as a Bool test.
-abbrev pub memberb : List ℕ → ℕ → Bool
-memberb xs x = member eqb xs x
-
--- An entry at a known index is a member.
-pub memberb_of_get : (xs : List ℕ) (i x : ℕ)
-  → get_elem? xs i ≡ Some x → memberb xs x ≡ true
-memberb_of_get xs i x h = member_of_get eqb xs x i x h grind
-
--- A member stands at a known index.
-pub get_of_memberb : (xs : List ℕ) (x : ℕ)
-  → memberb xs x ≡ true → (i : ℕ) × get_elem? xs i ≡ Some x
-get_of_memberb [] x h = absurd (grind (elements, member_false eqb [] x (λ i y hi. absurd (grind (elements, hi))), h))
-get_of_memberb (y ∷ ys) x h =
-  elim (bool_cases (eqb y x)) [
-    inl hy ↦ (zero, grind only (elements, hy, h))
-  | inr hy ↦
-    let ih : (i : ℕ) × get_elem? ys i ≡ Some x =
-      get_of_memberb ys x (grind only (hy, h)) in
-    (suc ih.0, grind only (elements, ih.1))
-  ]
-
--- Membership in a singleton pins the entry.
-pub memberb_singleton : (y x : ℕ) → memberb [ y ] x ≡ true → y ≡ x
-memberb_singleton y x h = grind only (h)
 

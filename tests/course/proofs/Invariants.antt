@@ -5,9 +5,9 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.course.crate.given use topo_order-given
-from Rattle.course.specs use edge, erasev, has_predb, seq_to
+from Rattle.course.specs use before, edge, erasev, has_predb, nodupb, seq_to
 from RattleGenerated.Prelude use length, take, drop
-from Rattle.lemmas.specs use before, memberb, nodupb
+from Rattle.lemmas.specs use memberb
 -- the imports above
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use

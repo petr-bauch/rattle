@@ -1,14 +1,11 @@
 -- Copyright 2026 Anthropic PBC
 -- SPDX-License-Identifier: Apache-2.0
 
--- LeetCode 210 specification: a topological order of the courses,
--- or none when the prerequisites contain a cycle.
-
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
     inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌*◌, ◌*ℤ◌, ◌+◌,
-    ◌++◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+    ◌++◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌&&◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
 from Rattle.core.specs.Lemmas.Unsafe.Elements use
     at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
     swap_permutes, take_next
@@ -21,150 +18,7 @@ from native.List use get_or-eq_default
 pub from Rattle.lemmas.specs use
     get_of_memberb, memberb, member_append, member_false, memberb_of_get,
     memberb_singleton
-from Rattle.core.specs.Lemmas.Lists use bool_cases, mem_b_append_right
-
--- LeetCode 210 specification: a topological order of the courses,
--- or none when the prerequisites contain a cycle (stated as: no
--- topological order exists).
-
--- The list `0, 1, …, n - 1`.
-abbrev pub seq_to : ℕ → List ℕ
-seq_to zero = []
-seq_to (suc n) = seq_to n ++ [ n ]
-
-pub length_seq_to : (n : ℕ) → length (seq_to n) ≡ n
-length_seq_to zero = refl
-length_seq_to (suc n) = grind only (lengths, length_seq_to n)
-
-pub memberb_seq_to : (n x : ℕ) → memberb (seq_to n) x ≡ true → x < n
-memberb_seq_to zero x h = absurd (grind (member_false eqb [] x (λ i y hi. absurd (grind (elements, hi))), h))
-memberb_seq_to (suc n) x h =
-  elim (memberb_append_elim (seq_to n) [ n ] x h) [
-    inl h1 ↦ omega only (memberb_seq_to n x h1)
-  | inr h1 ↦ grind only (memberb_singleton n x h1)
-  ]
-
-pub memberb_of_seq_to : (n x : ℕ) → x < n → memberb (seq_to n) x ≡ true
-memberb_of_seq_to zero x h = absurd (omega only (h))
-memberb_of_seq_to (suc n) x h =
-  elim (bool_cases (eqb x n)) [
-    inl hx ↦ grind only (memberb_append_intro_right (seq_to n) [ n ] x (grind only (hx)))
-  | inr hx ↦ memberb_append_intro_left (seq_to n) [ n ] x
-      (memberb_of_seq_to n x (grind only (hx, h)))
-  ]
-
-pub nodupb_seq_to : (n : ℕ) → nodupb (seq_to n) ≡ true
-nodupb_seq_to zero = refl
-nodupb_seq_to (suc n) =
-  nodupb_append_singleton (seq_to n) n
-    (elim (bool_cases (memberb (seq_to n) n)) [
-      inl hh ↦ absurd (omega only (memberb_seq_to n n hh))
-    | inr hh ↦ hh
-    ])
-    (nodupb_seq_to n)
-
--- There is an edge from `u` to `v` in the graph.
-abbrev pub edge : List (List ℕ) → ℕ → ℕ → Type 0
-edge g u v = (t : List ℕ) × (e : ℕ) × get_elem? g u ≡ Some t × get_elem? t e ≡ Some v
-
--- Every edge's endpoints are nodes of the graph.
-abbrev pub edges_ok : List (List ℕ) → Type 0
-edges_ok g = (i j x : ℕ) (t : List ℕ)
-  → get_elem? g i ≡ Some t → get_elem? t j ≡ Some x → i < length g × x < length g
-
--- A topological order: every node once, and every edge forward.
-abbrev pub topo_valid : List (List ℕ) → List ℕ → Type 0
-topo_valid g o = length o ≡ length g × nodupb o ≡ true
-  × ((x : ℕ) → x < length g → memberb o x ≡ true)
-  × ((u v : ℕ) → edge g u v → before o u v ≡ true)
-
--- Whether some node of `s` has an edge to `v`.
-abbrev pub has_predb : List (List ℕ) → List ℕ → ℕ → Bool
-has_predb _ [] _ = false
-has_predb g (u ∷ us) v = cond (memberb (get_or g u []) v) true (has_predb g us v)
-
-pub has_predb_append : (g : List (List ℕ)) (xs ys : List ℕ) (v : ℕ)
-  → has_predb g (xs ++ ys) v ≡ (has_predb g xs v || has_predb g ys v)
-has_predb_append g [] ys v = grind
-has_predb_append g (x ∷ xs) ys v = grind (has_predb_append g xs ys v)
-
-pub has_predb_append_singleton : (g : List (List ℕ)) (xs : List ℕ) (u v : ℕ)
-  → has_predb g (xs ++ [ u ]) v ≡ (has_predb g xs v || memberb (get_or g u []) v)
-has_predb_append_singleton g xs u v = grind only (has_predb_append g xs [ u ] v)
-
--- A true predecessor test gives a predecessor with an edge.
-pub has_predb_true_mem : (g : List (List ℕ)) (s : List ℕ) (v : ℕ)
-  → has_predb g s v ≡ true → (u : ℕ) × memberb s u ≡ true × edge g u v
-has_predb_true_mem g [] v h = absurd (grind only (h))
-has_predb_true_mem g (u ∷ us) v h =
-  elim (bool_cases (memberb (get_or g u []) v)) [
-    inl hm ↦
-      let hult : u < length g =
-        let hsplit : (u < length g) ⊎ (length g ≤ u) = omega in
-        elim hsplit [
-          inl hlt ↦ hlt
-        | inr hge ↦ absurd (grind only (hm, get_or-eq_default g [] hge))
-        ] in
-      let ht : (t : List ℕ) × get_elem? g u ≡ Some t = has_some g u hult in
-      let he : (e : ℕ) × get_elem? (get_or g u []) e ≡ Some v = get_of_memberb (get_or g u []) v hm in
-      (u, grind only (hm),
-        (ht.0, he.0, ht.1,
-          grind only (ht.1, get_elem?-eq-get_or g [] hult, he.1)))
-  | inr hm ↦
-      let ih : (u : ℕ) × memberb us u ≡ true × edge g u v =
-        has_predb_true_mem g us v (grind only (hm, h)) in
-      (ih.0, grind only (hm, ih.1), ih.2)
-  ]
-
--- An edge from a member of `s` makes the predecessor test true.
-pub has_predb_of_edge_mem : (g : List (List ℕ)) (s : List ℕ) (u v : ℕ)
-  → memberb s u ≡ true → edge g u v → has_predb g s v ≡ true
-has_predb_of_edge_mem g [] u v h _ =
-  absurd (grind (member_false eqb [] u (λ i y hi. absurd (grind (elements, hi))), h))
-has_predb_of_edge_mem g (z ∷ zs) u v h he =
-  let hult : u < length g =
-    grind (elements, lengths, he.2) in
-  elim (bool_cases (eqb z u)) [
-    inl hz ↦
-      grind only (hz, memberb_of_get (get_or g u []) he.1 v
-        (grind only (get_elem?-eq-get_or g [] hult, he.2, he.3)))
-  | inr hz ↦ grind only (hz, has_predb_of_edge_mem g zs u v (grind only (hz, h)) he)
-  ]
-
--- A nonempty set in which every member has a predecessor in the set
--- admits no topological ordering of the nodes containing it.
-pub no_topo_of_cycle : (g : List (List ℕ)) (s o : List ℕ) (v0 : ℕ)
-  → memberb s v0 ≡ true
-  → ((v : ℕ) → memberb s v ≡ true → (u : ℕ) × memberb s u ≡ true × edge g u v)
-  → ((v : ℕ) → memberb s v ≡ true → memberb o v ≡ true)
-  → nodupb o ≡ true
-  → ((u v : ℕ) → edge g u v → before o u v ≡ true)
-  → ⊥
-no_topo_of_cycle g s o v0 hv0 hcycle hsub hnodup hbefore =
-  let hfirst : (w : ℕ) × first_in o s ≡ Some w =
-    first_in_of_mem o s v0 (hsub v0 hv0) hv0 in
-  let hfs : memberb s hfirst.0 ≡ true × memberb o hfirst.0 ≡ true
-      × ((u : ℕ) → memberb s u ≡ true → memberb o u ≡ true → u ≢ hfirst.0
-          → before o hfirst.0 u ≡ true) =
-    first_in_some o s hfirst.0 hfirst.1 in
-  let hed : (u : ℕ) × memberb s u ≡ true × edge g u hfirst.0 =
-    hcycle hfirst.0 hfs.0 in
-  let hbuv : before o hed.0 hfirst.0 ≡ true = hbefore hed.0 hfirst.0 hed.2 in
-  let hsplit : (hed.0 ≡ hfirst.0) ⊎ (hed.0 ≢ hfirst.0) = omega in
-  elim hsplit [
-    inl heq ↦ grind only (hbuv, heq, before_self_false o hfirst.0 hnodup)
-  | inr hne ↦
-    let hbvu : before o hfirst.0 hed.0 ≡ true =
-      hfs.2 hed.0 hed.1 (hsub hed.0 hed.1) hne in
-    let heq : hed.0 ≡ hfirst.0 = before_antisymm o hed.0 hfirst.0 hnodup hbuv hbvu in
-    grind only (heq, hne)
-  ]
-
--- A list of positive length has a member.
-pub memberb_of_length_pos : (xs : List ℕ) → 0 < length xs
-  → (v : ℕ) × memberb xs v ≡ true
-memberb_of_length_pos [] h = absurd (grind only (h))
-memberb_of_length_pos (x ∷ xs) _ = (x, grind)
+from Rattle.core.specs.Lemmas.Lists use bool_cases, mem_b_append_inv, mem_b_append_left, mem_b_append_right
 
 -- Erasure and before-ness: topological-order facts.
 -- No entry repeats, as a Bool test.
@@ -457,3 +311,150 @@ first_in_some (z ∷ zs) s v h =
          ])
   ]
 
+
+-- LeetCode 210 specification: a topological order of the courses,
+-- or none when the prerequisites contain a cycle.
+
+
+-- LeetCode 210 specification: a topological order of the courses,
+-- or none when the prerequisites contain a cycle (stated as: no
+-- topological order exists).
+
+-- The list `0, 1, …, n - 1`.
+abbrev pub seq_to : ℕ → List ℕ
+seq_to zero = []
+seq_to (suc n) = seq_to n ++ [ n ]
+
+pub length_seq_to : (n : ℕ) → length (seq_to n) ≡ n
+length_seq_to zero = refl
+length_seq_to (suc n) = grind only (lengths, length_seq_to n)
+
+pub memberb_seq_to : (n x : ℕ) → memberb (seq_to n) x ≡ true → x < n
+memberb_seq_to zero x h = absurd (grind (member_false eqb [] x (λ i y hi. absurd (grind (elements, hi))), h))
+memberb_seq_to (suc n) x h =
+  elim (mem_b_append_inv eqb (seq_to n) [ n ] x h) [
+    inl h1 ↦ omega only (memberb_seq_to n x h1)
+  | inr h1 ↦ grind only (memberb_singleton n x h1)
+  ]
+
+pub memberb_of_seq_to : (n x : ℕ) → x < n → memberb (seq_to n) x ≡ true
+memberb_of_seq_to zero x h = absurd (omega only (h))
+memberb_of_seq_to (suc n) x h =
+  elim (bool_cases (eqb x n)) [
+    inl hx ↦ grind only (mem_b_append_right eqb (seq_to n) [ n ] x (grind only (hx)))
+  | inr hx ↦ mem_b_append_left eqb (seq_to n) [ n ] x
+      (memberb_of_seq_to n x (grind only (hx, h)))
+  ]
+
+pub nodupb_seq_to : (n : ℕ) → nodupb (seq_to n) ≡ true
+nodupb_seq_to zero = refl
+nodupb_seq_to (suc n) =
+  nodupb_append_singleton (seq_to n) n
+    (elim (bool_cases (memberb (seq_to n) n)) [
+      inl hh ↦ absurd (omega only (memberb_seq_to n n hh))
+    | inr hh ↦ hh
+    ])
+    (nodupb_seq_to n)
+
+-- There is an edge from `u` to `v` in the graph.
+abbrev pub edge : List (List ℕ) → ℕ → ℕ → Type 0
+edge g u v = (t : List ℕ) × (e : ℕ) × get_elem? g u ≡ Some t × get_elem? t e ≡ Some v
+
+-- Every edge's endpoints are nodes of the graph.
+abbrev pub edges_ok : List (List ℕ) → Type 0
+edges_ok g = (i j x : ℕ) (t : List ℕ)
+  → get_elem? g i ≡ Some t → get_elem? t j ≡ Some x → i < length g × x < length g
+
+-- A topological order: every node once, and every edge forward.
+abbrev pub topo_valid : List (List ℕ) → List ℕ → Type 0
+topo_valid g o = length o ≡ length g × nodupb o ≡ true
+  × ((x : ℕ) → x < length g → memberb o x ≡ true)
+  × ((u v : ℕ) → edge g u v → before o u v ≡ true)
+
+-- Whether some node of `s` has an edge to `v`.
+abbrev pub has_predb : List (List ℕ) → List ℕ → ℕ → Bool
+has_predb _ [] _ = false
+has_predb g (u ∷ us) v = cond (memberb (get_or g u []) v) true (has_predb g us v)
+
+pub has_predb_append : (g : List (List ℕ)) (xs ys : List ℕ) (v : ℕ)
+  → has_predb g (xs ++ ys) v ≡ (has_predb g xs v || has_predb g ys v)
+has_predb_append g [] ys v = grind
+has_predb_append g (x ∷ xs) ys v = grind (has_predb_append g xs ys v)
+
+pub has_predb_append_singleton : (g : List (List ℕ)) (xs : List ℕ) (u v : ℕ)
+  → has_predb g (xs ++ [ u ]) v ≡ (has_predb g xs v || memberb (get_or g u []) v)
+has_predb_append_singleton g xs u v = grind only (has_predb_append g xs [ u ] v)
+
+-- A true predecessor test gives a predecessor with an edge.
+pub has_predb_true_mem : (g : List (List ℕ)) (s : List ℕ) (v : ℕ)
+  → has_predb g s v ≡ true → (u : ℕ) × memberb s u ≡ true × edge g u v
+has_predb_true_mem g [] v h = absurd (grind only (h))
+has_predb_true_mem g (u ∷ us) v h =
+  elim (bool_cases (memberb (get_or g u []) v)) [
+    inl hm ↦
+      let hult : u < length g =
+        let hsplit : (u < length g) ⊎ (length g ≤ u) = omega in
+        elim hsplit [
+          inl hlt ↦ hlt
+        | inr hge ↦ absurd (grind only (hm, get_or-eq_default g [] hge))
+        ] in
+      let ht : (t : List ℕ) × get_elem? g u ≡ Some t = has_some g u hult in
+      let he : (e : ℕ) × get_elem? (get_or g u []) e ≡ Some v = get_of_memberb (get_or g u []) v hm in
+      (u, grind only (hm),
+        (ht.0, he.0, ht.1,
+          grind only (ht.1, get_elem?-eq-get_or g [] hult, he.1)))
+  | inr hm ↦
+      let ih : (u : ℕ) × memberb us u ≡ true × edge g u v =
+        has_predb_true_mem g us v (grind only (hm, h)) in
+      (ih.0, grind only (hm, ih.1), ih.2)
+  ]
+
+-- An edge from a member of `s` makes the predecessor test true.
+pub has_predb_of_edge_mem : (g : List (List ℕ)) (s : List ℕ) (u v : ℕ)
+  → memberb s u ≡ true → edge g u v → has_predb g s v ≡ true
+has_predb_of_edge_mem g [] u v h _ =
+  absurd (grind (member_false eqb [] u (λ i y hi. absurd (grind (elements, hi))), h))
+has_predb_of_edge_mem g (z ∷ zs) u v h he =
+  let hult : u < length g =
+    grind (elements, lengths, he.2) in
+  elim (bool_cases (eqb z u)) [
+    inl hz ↦
+      grind only (hz, memberb_of_get (get_or g u []) he.1 v
+        (grind only (get_elem?-eq-get_or g [] hult, he.2, he.3)))
+  | inr hz ↦ grind only (hz, has_predb_of_edge_mem g zs u v (grind only (hz, h)) he)
+  ]
+
+-- A nonempty set in which every member has a predecessor in the set
+-- admits no topological ordering of the nodes containing it.
+pub no_topo_of_cycle : (g : List (List ℕ)) (s o : List ℕ) (v0 : ℕ)
+  → memberb s v0 ≡ true
+  → ((v : ℕ) → memberb s v ≡ true → (u : ℕ) × memberb s u ≡ true × edge g u v)
+  → ((v : ℕ) → memberb s v ≡ true → memberb o v ≡ true)
+  → nodupb o ≡ true
+  → ((u v : ℕ) → edge g u v → before o u v ≡ true)
+  → ⊥
+no_topo_of_cycle g s o v0 hv0 hcycle hsub hnodup hbefore =
+  let hfirst : (w : ℕ) × first_in o s ≡ Some w =
+    first_in_of_mem o s v0 (hsub v0 hv0) hv0 in
+  let hfs : memberb s hfirst.0 ≡ true × memberb o hfirst.0 ≡ true
+      × ((u : ℕ) → memberb s u ≡ true → memberb o u ≡ true → u ≢ hfirst.0
+          → before o hfirst.0 u ≡ true) =
+    first_in_some o s hfirst.0 hfirst.1 in
+  let hed : (u : ℕ) × memberb s u ≡ true × edge g u hfirst.0 =
+    hcycle hfirst.0 hfs.0 in
+  let hbuv : before o hed.0 hfirst.0 ≡ true = hbefore hed.0 hfirst.0 hed.2 in
+  let hsplit : (hed.0 ≡ hfirst.0) ⊎ (hed.0 ≢ hfirst.0) = omega in
+  elim hsplit [
+    inl heq ↦ grind only (hbuv, heq, before_self_false o hfirst.0 hnodup)
+  | inr hne ↦
+    let hbvu : before o hfirst.0 hed.0 ≡ true =
+      hfs.2 hed.0 hed.1 (hsub hed.0 hed.1) hne in
+    let heq : hed.0 ≡ hfirst.0 = before_antisymm o hed.0 hfirst.0 hnodup hbuv hbvu in
+    grind only (heq, hne)
+  ]
+
+-- A list of positive length has a member.
+pub memberb_of_length_pos : (xs : List ℕ) → 0 < length xs
+  → (v : ℕ) × memberb xs v ≡ true
+memberb_of_length_pos [] h = absurd (grind only (h))
+memberb_of_length_pos (x ∷ xs) _ = (x, grind)
