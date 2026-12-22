@@ -1,0 +1,132 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- LeetCode 215 specification: the kth largest element, read off the
+-- insertion-sorted list.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌*◌, ◌*ℤ◌, ◌+◌,
+    ◌++◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, subst⁻¹, sym, ◌∙◌
+pub from Rattle.lemmas.specs use all_ge, sortedb
+
+-- Insertion sort: single-crate facts.
+-- Insert `x` into a list, before the first entry that is not less
+-- than `x`.
+abbrev pub ins : ℕ → List ℕ → List ℕ
+ins x [] = [ x ]
+ins x (y ∷ ys) = cond (leb x y) (x ∷ y ∷ ys) (y ∷ ins x ys)
+
+-- Insertion at a head that is at least `x` puts `x` first.
+pub ins_cons_le : (x y : ℕ) (ys : List ℕ)
+  → x ≤ y → ins x (y ∷ ys) ≡ x ∷ y ∷ ys
+ins_cons_le x y ys h = grind only (h)
+
+-- Insertion past a head that is less than `x` keeps the head.
+pub ins_cons_gt : (x y : ℕ) (ys : List ℕ)
+  → y < x → ins x (y ∷ ys) ≡ y ∷ ins x ys
+ins_cons_gt x y ys h = grind only (h)
+
+-- If `x ≤ z` and every entry is at least `z`, every entry is at
+-- least `x`.
+pub all_ge_of_le : (x z : ℕ) (ys : List ℕ)
+  → x ≤ z → all_ge z ys ≡ true → all_ge x ys ≡ true
+all_ge_of_le x z [] _ _ = refl
+all_ge_of_le x z (y ∷ ys) h hz =
+  let hy : all_ge z ys ≡ true = grind only (hz) in
+  grind only (h, hz, all_ge_of_le x z ys h hy)
+
+-- Inserting an entry that is at least `y` into a list whose entries
+-- are all at least `y` keeps every entry at least `y`.
+pub all_ge_ins : (x y : ℕ) (ys : List ℕ)
+  → y ≤ x → all_ge y ys ≡ true → all_ge y (ins x ys) ≡ true
+all_ge_ins x y [] h _ = grind only (h)
+all_ge_ins x y (z ∷ zs) h hz =
+  let hzs : all_ge y zs ≡ true = grind only (hz) in
+  let ih : all_ge y (ins x zs) ≡ true = all_ge_ins x y zs h hzs in
+  let hsplit : (x ≤ z) ⊎ (z < x) = omega in
+  elim hsplit [
+    inl hle ↦ grind only (ins_cons_le x z zs hle, hz, ih)
+  | inr hlt ↦ grind only (ins_cons_gt x z zs hlt, hz, ih)
+  ]
+
+-- Inserting into a sorted list keeps it sorted.
+pub ins_sorted : (x : ℕ) (ys : List ℕ)
+  → sortedb ys ≡ true → sortedb (ins x ys) ≡ true
+ins_sorted x [] _ = refl
+ins_sorted x (y ∷ ys) h =
+  let hge : all_ge y ys ≡ true = grind only (h) in
+  let htail : sortedb ys ≡ true = grind only (h) in
+  let ih : sortedb (ins x ys) ≡ true = ins_sorted x ys htail in
+  let hsplit : (x ≤ y) ⊎ (y < x) = omega in
+  elim hsplit [
+    inl hle ↦ grind only (ins_cons_le x y ys hle, h, all_ge_of_le x y ys hle hge)
+  | inr hlt ↦ grind only (ins_cons_gt x y ys hlt, ih, all_ge_ins x y ys (omega only (hlt)) hge)
+  ]
+
+-- Inserting permutes the list with the entry at its head.
+pub ins_perm : (x : ℕ) (ys : List ℕ) → Perm (ins x ys) (x ∷ ys)
+ins_perm x [] = Perm.refl [ x ]
+ins_perm x (y ∷ ys) =
+  let hsplit : (x ≤ y) ⊎ (y < x) = omega in
+  elim hsplit [
+    inl hle ↦ grind (ins_cons_le x y ys hle, Perm.refl (x ∷ y ∷ ys))
+  | inr hlt ↦
+      let t : Perm (y ∷ ins x ys) (x ∷ y ∷ ys) =
+        Perm.trans (Perm.cons y (ins_perm x ys)) (Perm.swap x y ys) in
+      subst⁻¹ (λ l. Perm l (x ∷ y ∷ ys)) (ins_cons_gt x y ys hlt) t
+  ]
+
+-- Insertion sort: insert each head into the sorted tail.
+abbrev pub isort : List ℕ → List ℕ
+isort [] = []
+isort (x ∷ xs) = ins x (isort xs)
+
+-- Insertion sort sorts.
+pub isort_sorted : (xs : List ℕ) → sortedb (isort xs) ≡ true
+isort_sorted [] = refl
+isort_sorted (x ∷ xs) = ins_sorted x (isort xs) (isort_sorted xs)
+
+-- Insertion sort permutes.
+pub isort_perm : (xs : List ℕ) → Perm (isort xs) xs
+isort_perm [] = Perm.refl []
+isort_perm (x ∷ xs) =
+  Perm.trans (ins_perm x (isort xs)) (Perm.cons x (isort_perm xs))
+
+-- Inserting two entries into a sorted list, in either order, agrees.
+pub ins_comm_sorted : (x y : ℕ) (l : List ℕ)
+  → sortedb l ≡ true → ins x (ins y l) ≡ ins y (ins x l)
+ins_comm_sorted x y [] _ = grind
+ins_comm_sorted x y (z ∷ zs) h =
+  let htail : sortedb zs ≡ true = grind only (h) in
+  let ih : ins x (ins y zs) ≡ ins y (ins x zs) = ins_comm_sorted x y zs htail in
+  grind (ih, h)
+
+-- Sorting an append of one entry inserts it into the sorted prefix.
+pub isort_append_singleton : (xs : List ℕ) (x : ℕ)
+  → isort (xs ++ [ x ]) ≡ ins x (isort xs)
+isort_append_singleton [] x = refl
+isort_append_singleton (y ∷ ys) x =
+  grind (isort_append_singleton ys x, ins_comm_sorted x y (isort ys) (isort_sorted ys))
+
+
+-- The kth largest element (1-based): the element at index
+-- `length xs - k` of the sorted list.
+abbrev pub kth_largest : List ℕ → ℕ → ℕ
+kth_largest xs k = get_or (isort xs) (length xs - k) 0
+
+-- An element at the kth-largest index is the kth largest.
+pub kth_largest_of_get : (xs : List ℕ) (k v : ℕ)
+  → get_elem? (isort xs) (length xs - k) ≡ Some v → v ≡ kth_largest xs k
+kth_largest_of_get xs k v h =
+  let hlt : length xs - k < length (isort xs) = grind (elements, lengths, h) in
+  grind only (get_elem?-eq-get_or (isort xs) 0 hlt, h)

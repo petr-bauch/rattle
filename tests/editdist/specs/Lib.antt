@@ -1,0 +1,81 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- LeetCode 72 specification: edit distance between two words, as the
+-- dynamic-programming table.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌*◌, ◌*ℤ◌, ◌+◌,
+    ◌++◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- Edit distance with fuel `f`: insert, delete or substitute one
+-- entry at a time, matching equal entries for free.
+abbrev pub distf : ℕ → List ℕ → List ℕ → ℕ
+distf zero _ _ = 0
+distf (suc f) [] ys = length ys
+distf (suc f) (x ∷ xs) [] = suc (length xs)
+distf (suc f) (x ∷ xs) (y ∷ ys) = cond (eqb x y) (distf f xs ys)
+  (suc (min (distf f xs (y ∷ ys)) (min (distf f (x ∷ xs) ys) (distf f xs ys))))
+
+-- The edit distance: fuel `length xs + length ys` always suffices.
+abbrev pub dist : List ℕ → List ℕ → ℕ
+dist xs ys = distf (length xs + length ys) xs ys
+
+-- More fuel than the total length changes nothing.
+pub distf_suc : (f : ℕ) (xs ys : List ℕ)
+  → length xs + length ys ≤ f → distf (suc f) xs ys ≡ distf f xs ys
+distf_suc zero [] [] _ = refl
+distf_suc zero [] (y ∷ ys) h = absurd (grind (lengths, h))
+distf_suc zero (x ∷ xs) _ h = absurd (grind (lengths, h))
+distf_suc (suc f) [] ys _ = refl
+distf_suc (suc f) (x ∷ xs) [] _ = refl
+distf_suc (suc f) (x ∷ xs) (y ∷ ys) h =
+  grind (distf_suc f xs (y ∷ ys) (grind only (h, lengths)),
+         distf_suc f (x ∷ xs) ys (grind only (h, lengths)),
+         distf_suc f xs ys (grind only (h, lengths)))
+
+-- The distance from the empty list is the other's length.
+pub dist_nil_left : (ys : List ℕ) → dist [] ys ≡ length ys
+dist_nil_left [] = refl
+dist_nil_left (y ∷ ys) =
+  let e : 0 + suc (length ys) ≡ suc (length ys) = omega in
+  grind only (e)
+
+pub dist_nil_right : (xs : List ℕ) → dist xs [] ≡ length xs
+dist_nil_right [] = refl
+dist_nil_right (x ∷ xs) =
+  let e : suc (length xs) + 0 ≡ suc (length xs) = omega in
+  grind only (e)
+
+-- The recurrence at the heads of both lists.
+pub dist_cons_eq : (x : ℕ) (xs : List ℕ) (y : ℕ) (ys : List ℕ)
+  → dist (x ∷ xs) (y ∷ ys) ≡ cond (eqb x y) (dist xs ys)
+      (suc (min (dist xs (y ∷ ys)) (min (dist (x ∷ xs) ys) (dist xs ys))))
+dist_cons_eq x xs y ys =
+  let e : distf (suc (length xs + length ys)) xs ys
+      ≡ distf (length xs + length ys) xs ys =
+    distf_suc (length xs + length ys) xs ys omega in
+  grind only (e)
+
+-- The distance is at most the total length (delete everything, then
+-- insert everything): induction on the fuel.
+pub distf_le : (f : ℕ) (xs ys : List ℕ)
+  → distf f xs ys ≤ length xs + length ys
+distf_le zero _ _ = omega
+distf_le (suc f) [] ys = grind (lengths)
+distf_le (suc f) (x ∷ xs) [] = grind (lengths)
+distf_le (suc f) (x ∷ xs) (y ∷ ys) =
+  grind (distf_le f xs ys, distf_le f xs (y ∷ ys), distf_le f (x ∷ xs) ys, lengths)
+
+pub dist_le : (xs ys : List ℕ) → dist xs ys ≤ length xs + length ys
+dist_le xs ys = distf_le (length xs + length ys) xs ys

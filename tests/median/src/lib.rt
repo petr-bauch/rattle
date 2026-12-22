@@ -1,0 +1,43 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+#![targets("x86_64-linux")]
+
+/// LeetCode 4: twice the median of two sorted arrays.
+///
+/// Merges the arrays into one sorted list (both at once while both
+/// have entries left, then whichever remains), and returns the sum
+/// of the two middle entries — twice the same entry when the total
+/// length is odd. The result is a `u64` so that sum cannot overflow.
+#[total]
+pub fn median_twice(a: &[u32], b: &[u32]) -> u64
+    requires asorted { specs.sortedb a.now ≡ true }
+    requires bsorted { specs.sortedb b.now ≡ true }
+    requires nonempty { 0 < length a.now + length b.now }
+    ensures { result ≡ specs.median2 a.now b.now }
+{
+    let m = a.len();
+    let n = b.len();
+    let mut out: Vec<u32> = Vec::new();
+    let mut i = 0;
+    let mut j = 0;
+    'merge: while i < m && j < n {
+        if a[i] <= b[j] {
+            out.push(a[i]);
+            i += 1;
+        } else {
+            out.push(b[j]);
+            j += 1;
+        }
+    }
+    'rest_a: while i < m {
+        out.push(a[i]);
+        i += 1;
+    }
+    'rest_b: while j < n {
+        out.push(b[j]);
+        j += 1;
+    }
+    let t = out.len();
+    (out[(t - 1) / 2] as u64) + (out[t / 2] as u64)
+}

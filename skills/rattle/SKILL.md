@@ -164,8 +164,9 @@ The guide's `pub from .. use auto as default_tactic` is the same as a rule set o
 - In total code, a `while` or a `loop` also needs `loop-i-measure`. A `for` usually doesn't.
 - A `&` variable is `now.xs.now` in an invariant, but `now.xs` in a measure. For a `&mut`, `now.v.old` is its current value, `now.args.v.old` its value on entry to the function, and a measure sees `now.v`. Owned locals stand as themselves, with no `.now`: `now.buckets` for a `Vec` local, `now.x-iterator` for a loop iterator. Method and function parameters are under `now.args`.
 - A loop keeps only what its invariant says. Include bounds such as `now.low ≤ now.high`, lengths that stay the same, and a changed struct's own invariant.
+- Declare a loop invariant as a record in `specs/` and return it from `proofs/Invariants.antt` when its components have names you want to project (`known.sum.invariant.total_eq`, not `.1`); rain's sum loop (`SumInv` in `tests/rain/specs/Lib.antt`) is the worked example. The derivation keeps the invariant whole and `grind` constructs record goals; the older `×`-chain form keeps working alongside.
 - If `self`'s type has a `Model`, its fields are `now.fields_of-self.n`. The model's `λ` names every field, in order. A method's names start with `impl-TYPE-`.
-- A total recursive `f` needs `abbrev pub f-size` here. To drop a recursive type in total code, mark it `#[derive(Drop)] #[total]` and give `T-impl-Drop-drop-size`. Copy `rattle/tests/programs/separate/c`.
+- A total recursive `f` needs `abbrev pub f-size` here. A recursive free function takes its size as a separate abbrev, not a given-record field: `use Rattle.CRATE.crate.given as given`, then `abbrev pub f-size {𝓁} : given.f-size-type {𝓁}` with the function's arguments. To drop a recursive type in total code, mark it `#[derive(Drop)] #[total]` and give `T-impl-Drop-drop-size`. Copy `rattle/tests/programs/separate/c`.
 - A generic function takes its generics first: `abbrev pub f {𝓁} : (g : _) → f-given {𝓁, _} g`.
 - An atomic word's invariant: put a duplicable pure bound in `each` (every content ever written) and the live copy in `latest` at share `whole`, changed with `Ghost.set_whole`. Halves do not add up — the word, a ticket copy per thread and the owned-under copy already exceed one cell, and a partial share cannot change value.
 - Facts the word's row law consumes internally must reappear in the exchange result: carry the won/lost components in the result formula, source failure facts from the `each` bound by `acquire`, and publish a success through separate claim/entry tokens. Per-thread ensures do not combine into joint agreement at `main`; expect to return a literal there.
@@ -189,6 +190,11 @@ below-append limit (x ∷ xs) ys = grind (append_assoc, below-append limit xs ys
 
 - If `grind` stops at its own limit, that says nothing of the goal. Cut it into typed steps, each with just its facts: `let step : a ≡ b = grind_qf only (known.push.ensures.value) in grind only (step, ..)`. Give lemmas and quantified facts their arguments yourself.
 - If `grind_qf` or `omega` prints values that break the goal, read them (`grind_qf` prints none under `only`). Real values mean a bug or a weak invariant, and impossible ones mean that a fact is missing.
+- `grind` does not instantiate a `∀` component of an invariant (its error says "nor every instance"): apply it yourself and pass the instance, as in `known.loop.invariant.3 z hz`. The same goes for cross facts about consumed prefixes in nested loops. A listed `∀` fact *is* instantiated at a goal term once lemmas connect the terms: under a `take`, list `at_take` from `Rattle.core.specs.Lemmas.Unsafe.Elements`.
+- To scaffold answers for a crate's open goals, run `python3 tests/tools/stubs.py tests/CRATE`: it runs the `.dev` trial and prints one skeleton per open goal — the compiler's suggested signature and clause for goals nobody has answered yet, and the answer head with a `?todo` body for grind failures in answers already written.
+- A step inside one arm of an `if` is an arm field (`way.i.is` for an increment in that arm); `known.i.is` exists only for a step after the join. A wrong field error lists the fields, which settles which side a step is on.
+- `elim` on an append-style lemma needs both lists named: `mem_b_append_inv eqb _ _ z hz` (from `Rattle.core.specs.Lemmas.Lists`) leaves the hypothesis type undetermined.
+- Rewriting an index inside `take` or `get_or` needs an `ap` step (`ap (λ n. get_or xs n 0) way.j-is`, a snapshot field of the arm); the index equality alone does not rewrite under `get_or` in `grind only`.
 - `suc i` and `i + 1` aren't equal by `refl`. `grind` joins them, and so does `let next : i + 1 ≡ suc i = omega in ap (λ n. take n xs) next ∙ ..`.
 - To split on numbers, let `omega` prove the cases: `let cases : (i < k) ⊎ (k ≤ i) = omega in elim cases [ inl lt ↦ .. | inr ge ↦ .. ]`.
 - State a fact that many goals need once, by `prove! { .. };` in the body.
@@ -229,6 +235,11 @@ A library function's contract is in its source, as in `grep -Rn -A6 'fn swap' ra
 - For reachability and path specs, define the relation as inductive `pub data` in `specs/` (parameters named in the header; constructors take no `pub`) and prove the final clause by induction on the derivation. In the loop, maintain a triangle inequality over settled nodes' edges rather than optimal substructure of a shortest path: optimality then follows by that induction using only the triangle facts and `dist[src]`, with no positivity precondition.
 - For grid and graph floods, define connectivity twice: the inductive relation for the final clause, and a decidable bounded form (reachability iterated to the number of cells, then proved equal by saturation — monotone, and stable once the bound passes the cell count). Maintain the frontier in the invariant from the start (some still-unprocessed stack cell reaches every unreached target cell — adding such a clause late renumbers every tuple projection in the file), state stack-prefix facts with `get_elem?` (a `drop`-membership prefix is too weak: `[y, x]` passes where `[x]` is meant), mark cells on push, and process the stack by index. The cells visited so far as a list (a `take`/`filterb` over all cells, in scan order) gives the counting clause its append-one-step form; membership inversions for that list are the workhorses.
 
+- `as` cannot name a binder (write `pre`); `≤` is clause and spec notation only — code writes `<=`.
+- `Perm` is truncated (`∥·∥₁`): propositional membership transports across it directly (`Perm.mem_iff`, no manual recursor), but extracting witness data through it (an index) needs a recursor — characterize orders without it where you can (length + duplicate-free + membership is a permutation in disguise). Mind two lengths: `Perm.length-eq` is about `std.List.length`, native `Perm-length-eq` about `length`; the goal's printing tells you which you need.
+- A fuelled spec operation needs its fuel bound in every lemma: at fuel 0 the fallback clause makes snoc and commutativity statements false. Carry `length xs + length ys ≤ f` (or `< f`) and prove one irrelevance step (`mergef_suc`, `distf_suc`) to change fuel by one.
+- A boxed recursive enum with `#[derive(Drop)]` needs `Tree-impl-Drop-drop-size` in `Invariants.antt`; when every field is itself drop-sized that abbrev is usually all the drop proof takes (`tests/bst`).
+
 A contract can be too weak and still prove. Cover each case of the result and the new state, then break the body on purpose and check that the build refuses it.
 
 ## What to copy
@@ -245,6 +256,12 @@ A contract can be too weak and still prove. Cover each case of the result and th
 | Trait laws | `rattle/tests/programs/orders`, `rattle/tests/dialect/earliest` |
 | Raw pointers | `rattle/docs/BY_HAND.md`, then the nearest folder of `rattle/tests/programs/by_hand`. For writes through a `&mut [T]`, `rattle/library/core/proofs/Sequences/Sort/Swapping.antt`. |
 | Existing Rust code | `rattle/tests/dialect/README.md` |
+| Topological order and a no-order certificate | `tests/course` |
+| Boxed recursive tree, inorder `collect` recursion | `tests/bst` |
+| Two-dimensional DP over suffixes, fuelled distance spec | `tests/editdist` |
+| Merging sorted lists, snoc-max merge lemmas, median | `tests/median` |
+| Shared list lemmas (`memberb`, `nodupb`, `erasev`, `before`, `sortedb`, insertion sort) | `tests/shared` |
+| Prefix maxima and sums, quickselect-free kth via insertion sort | `tests/rain`, `tests/kth` |
 
 ## Where to read more
 

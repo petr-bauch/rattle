@@ -1,0 +1,65 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+#![targets("x86_64-linux")]
+
+/// LeetCode 72: the edit distance between two byte strings.
+///
+/// `dp[i][j]` is the distance between the suffixes `a[i..]` and
+/// `b[j..]`, filled from the bottom-right: the last row counts the
+/// remaining `b` bytes, the last column the remaining `a` bytes, equal
+/// heads match for free, and otherwise the best of deleting `a[i]`,
+/// inserting `b[j]` or substituting one for the other, plus one.
+/// Inputs whose lengths sum to `u32::MAX` or more are excluded, as
+/// their distance might not fit the result type.
+#[total]
+pub fn edit_distance(a: &[u8], b: &[u8]) -> u32
+    requires fits { length a.now + length b.now < 4294967295 }
+    ensures { result ≡ specs.dist a.now b.now }
+{
+    let m = a.len();
+    let n = b.len();
+    let mut dp: Vec<Vec<u32>> = Vec::new();
+    let mut r0 = 0;
+    'prefillrows: while r0 <= m {
+        let mut row: Vec<u32> = Vec::new();
+        let mut c0 = 0;
+        'prefillcells: while c0 <= n {
+            row.push(0);
+            c0 += 1;
+        }
+        dp.push(row);
+        r0 += 1;
+    }
+    let mut j = n + 1;
+    'baserow: while j > 0 {
+        j -= 1;
+        dp[m][j] = (n - j) as u32;
+    }
+    let mut k = m;
+    'rows: while k > 0 {
+        k -= 1;
+        let mut j2 = n + 1;
+        'cells: while j2 > 0 {
+            j2 -= 1;
+            if j2 == n {
+                dp[k][j2] = (m - k) as u32;
+            } else if a[k] == b[j2] {
+                dp[k][j2] = dp[k + 1][j2 + 1];
+            } else {
+                let up = dp[k + 1][j2] + 1;
+                let left = dp[k][j2 + 1] + 1;
+                let sub = dp[k + 1][j2 + 1] + 1;
+                let mut best = up;
+                if left < best {
+                    best = left;
+                }
+                if sub < best {
+                    best = sub;
+                }
+                dp[k][j2] = best;
+            }
+        }
+    }
+    dp[0][0]
+}

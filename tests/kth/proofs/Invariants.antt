@@ -1,0 +1,40 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.kth.crate.given use kth_largest-given
+from Rattle.kth.specs use ins, isort
+from RattleGenerated.Prelude use length, take, drop
+from RattleGenerated.Prelude use cond, false, true, drop
+-- the imports above
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌*◌, ◌*ℤ◌, ◌+◌,
+    ◌++◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+from std.List use ◌++◌
+
+-- Build: `s` is the sorted processed prefix.
+-- Insert: `out` followed by what is left of `s` (with `x` still to
+-- insert until `inserted`) is `ins x s`.
+abbrev pub kth_largest {𝓁} : kth_largest-given {𝓁, _}
+kth_largest = record {
+  build = λ now. now.i ≤ length now.items.now
+    × now.s ≡ isort (take now.i now.items.now);
+  build-measure = λ now. length now.items - now.i;
+  ins = λ now. now.j ≤ length now.s
+    × now.s ≡ isort (take now.i now.items.now)
+    × now.out ++ cond now.inserted (drop now.j now.s) (ins now.x (drop now.j now.s))
+        ≡ ins now.x now.s;
+  ins-measure = λ now. length now.s - now.j;
+}

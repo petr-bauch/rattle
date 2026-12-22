@@ -1,24 +1,32 @@
 -- Copyright 2026 Anthropic PBC
 -- SPDX-License-Identifier: Apache-2.0
 
--- Shared specification lemmas, proved once and used by every example.
--- Pointwise facts about lists, counting, membership, and preservation
--- under a single `set`. Algorithm-specific facts (sortedness, graph
--- reachability, hash placement) stay with their own example.
+-- Shared specification lemmas, proved once and used by more than one
+-- example: pointwise facts about lists (indexing, counting, preservation
+-- under a single `set`), Bool membership of numbers (through the core
+-- `mem_b`), and the Bool order tests `all_ge`/`sortedb` on lists of
+-- numbers. Single-example facts stay with their own crate's specs:
+-- rain-water maxima and sums in `rain`, insertion sort in `kth`, and
+-- erasure/before-ness for topological order in `course`.
 
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
-    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌*◌, ◌*ℤ◌, ◌+◌,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌&&◌, ◌%◌, ◌*◌, ◌*ℤ◌, ◌+◌,
     ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Lists use bool_cases, mem_b
 from Rattle.core.specs.Lemmas.Unsafe.Elements use
-    at_back, at_bound, at_end, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    at_back, at_bound, at_end, at_front, at_set, at_set_other, at_set_same, drop_next, has_some,
     same_or_not, swap_permutes, take_next
 from native.List use
     elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
-from std.List use Perm, append-nil, append_assoc, map, reverse, ◌++◌
+from std.Bool use Bool-set
+from std.List use
+    Mem, Perm, append-nil, append_assoc, eq-or-mem_of_mem-cons, map, mem-cons_of_mem,
+    mem-cons_self, not-mem-nil, reverse, ◌++◌
 use std.List.Perm
-from std.Path use ap, subst, sym, ◌∙◌
+use std.Logic.Or
+from std.Path use ap, subst, subst⁻¹, sym, ◌∙◌
 
 -- The entry at `i` is `v`, stated as a fact a clause can use.
 abbrev pub at_eq : List ℕ → ℕ → ℕ → Type 0
@@ -60,10 +68,9 @@ count_true_set (y ∷ ys) (suc i) h =
   grind (count_true_set ys i h)
 
 mod _ {A : Type 0} where
-  -- Whether `eq` finds `x` among a list's elements.
+  -- Whether `eq` finds `x` among a list's elements: the core `mem_b`.
   abbrev pub member : (eq : A → A → Bool) → List A → A → Bool
-  member eq [] x = false
-  member eq (y ∷ ys) x = cond (eq y x) true (member eq ys x)
+  member eq = mem_b eq
 
   -- The number of elements, summed over a list of lists.
   abbrev pub total : List (List A) → ℕ
@@ -116,3 +123,117 @@ mod _ {A : Type 0} where
         grind (hv, e, at_set_same xs i v ilt, hj)
     | inr ne ↦ hall j x (rw (← at_set_other xs i j v ne) hj)
     ]
+
+-- Every entry of a list is at least `x`, as a Bool test.
+abbrev pub all_ge : ℕ → List ℕ → Bool
+all_ge _ [] = true
+all_ge x (y ∷ ys) = cond (leb x y) (all_ge x ys) false
+
+-- A list is in non-decreasing order, as a Bool test: its head is at
+-- most every later entry, and its tail is sorted.
+abbrev pub sortedb : List ℕ → Bool
+sortedb [] = true
+sortedb (x ∷ xs) = all_ge x xs && sortedb xs
+
+-- Membership in a list of numbers, as a Bool test.
+abbrev pub memberb : List ℕ → ℕ → Bool
+memberb xs x = member eqb xs x
+
+-- An entry at a known index is a member.
+pub memberb_of_get : (xs : List ℕ) (i x : ℕ)
+  → get_elem? xs i ≡ Some x → memberb xs x ≡ true
+memberb_of_get xs i x h = member_of_get eqb xs x i x h grind
+
+-- A member stands at a known index.
+pub get_of_memberb : (xs : List ℕ) (x : ℕ)
+  → memberb xs x ≡ true → (i : ℕ) × get_elem? xs i ≡ Some x
+get_of_memberb [] x h = absurd (grind (elements, member_false eqb [] x (λ i y hi. absurd (grind (elements, hi))), h))
+get_of_memberb (y ∷ ys) x h =
+  elim (bool_cases (eqb y x)) [
+    inl hy ↦ (zero, grind only (elements, hy, h))
+  | inr hy ↦
+    let ih : (i : ℕ) × get_elem? ys i ≡ Some x =
+      get_of_memberb ys x (grind only (hy, h)) in
+    (suc ih.0, grind only (elements, ih.1))
+  ]
+
+-- Membership in a singleton pins the entry.
+pub memberb_singleton : (y x : ℕ) → memberb [ y ] x ≡ true → y ≡ x
+memberb_singleton y x h = grind only (h)
+
+
+-- Every entry of `xs ++ ys` is at least `a` exactly when both parts do.
+pub all_ge_append : (a : ℕ) (xs ys : List ℕ)
+  → all_ge a (xs ++ ys) ≡ (all_ge a xs && all_ge a ys)
+all_ge_append a [] ys = grind (append-nil)
+all_ge_append a (x ∷ xs) ys = grind (all_ge_append a xs ys)
+
+-- A true `all_ge` test bounds every member.
+pub all_ge_true_mem : (a : ℕ) (xs : List ℕ) (b : ℕ)
+  → all_ge a xs ≡ true → memberb xs b ≡ true → a ≤ b
+all_ge_true_mem a [] b _ hm = absurd (grind only (hm))
+all_ge_true_mem a (x ∷ xs) b h hm =
+  elim (bool_cases (leb a x)) [
+    inl hx ↦
+      elim (bool_cases (eqb x b)) [
+        inl hb ↦ grind only (hx, hb)
+      | inr hb ↦ all_ge_true_mem a xs b (grind only (h, hx)) (grind only (hb, hm))
+      ]
+  | inr hx ↦ absurd (grind only (h, hx))
+  ]
+
+-- If every member is at least `a`, the test holds.
+pub all_ge_of_forall : (a : ℕ) (xs : List ℕ)
+  → ((b : ℕ) → memberb xs b ≡ true → a ≤ b) → all_ge a xs ≡ true
+all_ge_of_forall a [] _ = refl
+all_ge_of_forall a (x ∷ xs) h =
+  let hx : a ≤ x = h x (grind only (elements)) in
+  grind only (hx, all_ge_of_forall a xs
+    (λ b hb. h b (grind only (elements, hb))))
+
+-- Appending two sorted lists with every entry of the first at most
+-- every entry of the second keeps sortedness.
+pub sortedb_append : (xs ys : List ℕ)
+  → sortedb xs ≡ true → sortedb ys ≡ true
+  → ((a b : ℕ) → memberb xs a ≡ true → memberb ys b ≡ true → a ≤ b)
+  → sortedb (xs ++ ys) ≡ true
+sortedb_append [] ys _ h2 _ = h2
+sortedb_append (x ∷ xs) ys h1 h2 hle =
+  let hge : all_ge x xs ≡ true = grind only (h1) in
+  let htail : sortedb xs ≡ true = grind only (h1) in
+  let hge2 : all_ge x ys ≡ true =
+    all_ge_of_forall x ys (λ b hb. hle x b (grind only (elements)) hb) in
+  grind only (all_ge_append x xs ys, hge, hge2,
+    sortedb_append xs ys htail h2
+      (λ a b ha hb. hle a b (grind only (elements, ha)) hb))
+
+-- Sortedness is pairwise on entries.
+pub sortedb_get_le : (xs : List ℕ) (i j x y : ℕ)
+  → sortedb xs ≡ true → i < j
+  → get_elem? xs i ≡ Some x → get_elem? xs j ≡ Some y → x ≤ y
+sortedb_get_le [] i j x y _ _ h1 _ = absurd (grind (elements, h1))
+sortedb_get_le (z ∷ zs) zero j x y h hij h1 h2 =
+  all_ge_true_mem x zs y (grind only (h, h1))
+    (memberb_of_get zs (j - 1) y (grind only (elements, h2, h1, hij)))
+sortedb_get_le (z ∷ zs) (suc i) j x y h hij h1 h2 =
+  sortedb_get_le zs i (j - 1) x y (grind only (h)) (omega only (hij))
+    h1 (grind only (elements, h2, hij))
+
+-- Taking a prefix keeps a `all_ge` test true.
+pub all_ge_take : (n a : ℕ) (xs : List ℕ)
+  → all_ge a xs ≡ true → all_ge a (take n xs) ≡ true
+all_ge_take zero a xs _ = refl
+all_ge_take (suc n) a [] _ = refl
+all_ge_take (suc n) a (x ∷ xs) h =
+  grind only (h, all_ge_take n a xs (grind only (h)))
+
+-- Taking a prefix keeps a list sorted.
+pub sortedb_take : (n : ℕ) (xs : List ℕ)
+  → sortedb xs ≡ true → sortedb (take n xs) ≡ true
+sortedb_take zero xs _ = refl
+sortedb_take (suc n) [] _ = refl
+sortedb_take (suc n) (x ∷ xs) h =
+  grind only (h, all_ge_take n x xs (grind only (h)),
+    sortedb_take n xs (grind only (h)))
+
+

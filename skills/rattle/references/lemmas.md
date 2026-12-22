@@ -156,3 +156,38 @@ To bound a result, work with the rational `val x` of `RattleFloats.Value`. `add_
 ## The library's own
 
 The last section of `rattle/library/core/README.md` and of `rattle/library/std/README.md` lists each file of lemmas. A library's `proofs/` can't be imported, but they are good examples to copy from.
+
+## From the `tests/` batch (fold maxima, sums, sorted lists, orders)
+
+The Bool order tests and number membership live in
+`tests/shared/specs/Lib.antt` (`Rattle.lemmas.specs`); the rest live with
+the crate that uses them (rain-water maxima and sums in
+`tests/rain/specs/Lib.antt`, insertion sort in `tests/kth/specs/Lib.antt`,
+erasure and before-ness in `tests/course/specs/Lib.antt`). Import them
+from the module that owns them, the same way.
+
+| Lemma | Says |
+|---|---|
+| `mx`, `mx_append_singleton`, `mx_ge`, `mx_ge_start`, `mx_ge_get` (rain specs) | fold-max over a list: appending raises it to `max (mx m xs) p`; an entry is at most the fold from 0 |
+| `sumf`, `sumf_mono` (rain specs) | `sumf f n` sums `f` over the first `n` indices; longer sums are larger |
+| `all_ge`, `sortedb` | Bool tests: every entry `≥ a`; non-decreasing order |
+| `all_ge_append`, `all_ge_true_mem`, `all_ge_of_forall`, `all_ge_take` | `all_ge` over appends, takes, and membership |
+| `sortedb_append`, `sortedb_get_le`, `sortedb_take` | appends of sorted lists (with the cross condition), pairwise sortedness, prefixes |
+| `ins`, `isort`, `ins_cons_le`, `ins_cons_gt`, `ins_perm`, `isort_perm`, `ins_sorted`, `isort_sorted`, `ins_comm_sorted`, `isort_append_singleton` (kth specs) | insertion sort as a spec function: a permutation, sorted, and sorting an append inserts at the end |
+| `memberb`, `memberb_of_get`, `get_of_memberb`, `memberb_singleton` | membership as a Bool test over lists of numbers (`memberb` is `mem_b eqb`), and its index forms; append forms are the core `mem_b_append_inv`/`mem_b_append_left`/`mem_b_append_right` |
+| `nodupb`, `nodupb_append_singleton`, `nodupb_erasev` (course specs) | duplicate-free Bool test and its two preservation steps |
+| `erasev`, `erasev_of_not_mem`, `erasev_append_singleton`, `memberb_erasev_false`, `memberb_erasev_in`, `memberb_erasev_of_memberb`, `length_erasev_of_mem` (course specs) | erasing every occurrence of an entry (Kahn's algorithm `remaining`) |
+| `before`, `before_append_singleton`, `before_append`, `before_true_mem`, `before_false_of_not_mem`, `before_false_of_not_mem_u`, `before_self_false`, `before_antisymm` (course specs) | "`u` stands before `v`" and its append/absent/antisymmetry forms |
+| `first_in`, `first_in_of_mem`, `first_in_some` (course specs) | the first entry of one list lying in another: present, and before every other common member |
+| `Perm.mem_iff` (core `std.List`) | propositional membership transfers across a permutation directly, no hand induction |
+
+Two things worth remembering. First, `grind` instantiates a listed
+`∀` fact at a goal term only once the terms are connected: under a
+`take` it does not look into the taken list, so list `at_take` from
+`Rattle.core.specs.Lemmas.Unsafe.Elements` or apply the fact by hand.
+Second, fuelled operations in the crates
+(`editdist`'s `distf`, `median`'s `mergef`) keep their fuel bound explicit
+in every lemma — their snoc and commutation statements are false at fuel 0.
+`std.WellFounded` has `measure`, `WellFounded.fix` and `fix-eq`, but
+`measure` is over unary `std.Nat` (not native `ℕ`) and `fix-eq` doesn't
+unfold automatically in `grind`, so fuel remains the working pattern.

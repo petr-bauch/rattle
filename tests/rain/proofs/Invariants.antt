@@ -1,0 +1,49 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.rain.crate.given use trap_rain-given
+from Rattle.rain.specs use SumInv, cell, mx, sumf
+from RattleGenerated.Prelude use length, take, drop
+-- the imports above
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌*◌, ◌*ℤ◌, ◌+◌,
+    ◌++◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- Left scan: `lm` is the highest bar in the processed prefix, and
+-- `left[j]` is the highest bar at or to the left of `j`.
+-- Right scan: `rm` is the highest bar in the suffix starting at `k`,
+-- and `right[j]` is final for every `j` at or after `k`.
+-- Sum: `total` is the trapped water over the processed prefix.
+abbrev pub trap_rain {𝓁} : trap_rain-given {𝓁, _}
+trap_rain = record {
+  lscan = λ now. now.i ≤ length now.height.now
+    × now.lm ≡ mx 0 (take now.i now.height.now)
+    × length now.left ≡ now.i
+    × ((j x : ℕ) → get_elem? now.left j ≡ Some x → j < now.i
+        → x ≡ mx 0 (take (suc j) now.height.now));
+  lscan-measure = λ now. length now.height - now.i;
+  rfill = λ now. length now.right ≡ now.j
+    × now.j ≤ length now.height.now;
+  rfill-measure = λ now. length now.height - now.j;
+  rscan = λ now. now.k ≤ length now.height.now
+    × length now.right ≡ length now.height.now
+    × now.rm ≡ mx 0 (drop now.k now.height.now)
+    × ((j x : ℕ) → get_elem? now.right j ≡ Some x → now.k ≤ j
+        → x ≡ mx 0 (drop j now.height.now));
+  rscan-measure = λ now. now.k;
+  sum = λ now. SumInv now.i2 now.total now.height.now now.left now.right;
+  sum-measure = λ now. length now.height - now.i2;
+}

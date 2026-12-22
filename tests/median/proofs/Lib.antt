@@ -1,0 +1,361 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_lists
+from Rattle.median.crate.needs use median_twice-returns-goal, median_twice-merge-preserved-goal, median_twice-rest_a-preserved-goal, median_twice-rest_b-preserved-goal
+from Rattle.median.specs use length_merge, median2, median2_of_get, merge, merge_snoc_max, merge_snoc_max_right, sortedb_take
+from Rattle.lemmas.specs use memberb, memberb_singleton, sortedb_get_le
+from Rattle.core.specs.Lemmas.Lists use mem_b_append_inv, mem_b_append_left, mem_b_append_right
+-- the imports above
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌*◌, ◌*ℤ◌, ◌+◌,
+    ◌++◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some, take_at,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set, take-length
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+from native.List use take_of_length-le
+
+pub ruleset default_tactic =
+  (auto, with_elements, with_lists, elements, lengths, merge_snoc_max,
+   merge_snoc_max_right, sortedb_take, sortedb_get_le, take_next,
+   take-length, take_of_length-le, append-nil, append_assoc, at_front)
+
+pub median_twice-returns {𝓁} : median_twice-returns-goal {𝓁}
+median_twice-returns known =
+  let hia : known.rest_a.i ≡ length known.args.a.now =
+    grind only (known.rest_a.invariant.0, known.rest_a-test.is,
+      known.len-m.ensures.value) in
+  let hjb : known.rest_b.j ≡ length known.args.b.now =
+    grind only (known.rest_b.invariant.1, known.rest_b-test.is,
+      known.len-n.ensures.value) in
+  let hout : known.rest_b.out ≡ merge known.args.a.now known.args.b.now =
+    grind only (known.rest_b.invariant.2, hia, hjb, take-length) in
+  let h1 : get_elem? (merge known.args.a.now known.args.b.now)
+        ((length (merge known.args.a.now known.args.b.now) - 1) / 2)
+      ≡ Some known.element-value.value =
+    grind only (known.element-value.is, known.deref.ensures.value, hout,
+      known.len-t.ensures.value, ap length hout) in
+  let h2 : get_elem? (merge known.args.a.now known.args.b.now)
+        (length (merge known.args.a.now known.args.b.now) / 2)
+      ≡ Some known.element-value-2.value =
+    grind only (known.element-value-2.is, known.deref-2.ensures.value, hout,
+      known.len-t.ensures.value, ap length hout) in
+  grind (median2_of_get known.args.a.now known.args.b.now
+    known.element-value.value known.element-value-2.value h1 h2)
+pub median_twice-merge-preserved {𝓁} : median_twice-merge-preserved-goal {𝓁}
+median_twice-merge-preserved known =
+  let hilt : known.merge.i < length known.args.a.now =
+    grind only (known.if-i-m.is, known.len-m.ensures.value) in
+  let hjlt : known.merge.j < length known.args.b.now =
+    grind only (known.if-j-n.is, known.len-n.ensures.value) in
+  let hgoa : get_or known.args.a.now known.merge.i 0 ≡ known.element-a.value =
+    grind only (get_elem?-eq-get_or known.args.a.now 0 hilt, known.element-a.is) in
+  let hgob : get_or known.args.b.now known.merge.j 0 ≡ known.element-b.value =
+    grind only (get_elem?-eq-get_or known.args.b.now 0 hjlt, known.element-b.is) in
+  let hle_a : (z : ℕ) → memberb (take known.merge.i known.args.a.now) z ≡ true
+      → z ≤ known.element-a.value =
+    λ z hz. grind only (hgoa,
+      (known.merge.invariant.3 z
+        (mem_b_append_left eqb _ _ z hz)).0 hilt) in
+  let hle_b : (z : ℕ) → memberb (take known.merge.j known.args.b.now) z ≡ true
+      → z ≤ known.element-b.value =
+    λ z hz. grind only (hgob,
+      (known.merge.invariant.3 z
+        (mem_b_append_right eqb _ _ z hz)).1 hjlt) in
+  let hle_ba : (z : ℕ) → memberb (take known.merge.j known.args.b.now) z ≡ true
+      → z ≤ known.element-a.value =
+    λ z hz. grind only (hgoa,
+      (known.merge.invariant.3 z
+        (mem_b_append_right eqb _ _ z hz)).0 hilt) in
+  let hle_ab : (z : ℕ) → memberb (take known.merge.i known.args.a.now) z ≡ true
+      → z ≤ known.element-b.value =
+    λ z hz. grind only (hgob,
+      (known.merge.invariant.3 z
+        (mem_b_append_left eqb _ _ z hz)).1 hjlt) in
+  let htake_a : take (suc known.merge.i) known.args.a.now
+      ≡ take known.merge.i known.args.a.now ++ [ known.element-a.value ] =
+    take_at _ known.merge.i known.element-a.is in
+  let htake_b : take (suc known.merge.j) known.args.b.now
+      ≡ take known.merge.j known.args.b.now ++ [ known.element-b.value ] =
+    take_at _ known.merge.j known.element-b.is in
+  elim known.if-a-b.branch [
+    inl way ↦
+      let hout : known.if-a-b.out
+          ≡ merge (take (suc known.merge.i) known.args.a.now)
+              (take known.merge.j known.args.b.now) =
+        grind only (way.out-is, way.push.ensures.value, known.merge.invariant.2,
+          htake_a,
+          merge_snoc_max (take known.merge.i known.args.a.now)
+            (take known.merge.j known.args.b.now) known.element-a.value
+            (sortedb_take known.merge.i known.args.a.now known.merge.invariant.4)
+            (sortedb_take known.merge.j known.args.b.now known.merge.invariant.5)
+            hle_a hle_ba, append_assoc) in
+      (grind only (way.i-is, way.i.is, hilt),
+       grind only (way.j-is, known.merge.invariant.1),
+       grind only (hout, way.i-is, way.j-is, way.i.is),
+       λ z hz.
+         let hz' : memberb (take (suc known.merge.i) known.args.a.now
+             ++ take known.merge.j known.args.b.now) z ≡ true =
+           grind only (hz, way.i-is, way.j-is, way.i.is) in
+         elim (mem_b_append_inv eqb (take (suc known.merge.i) known.args.a.now) (take known.merge.j known.args.b.now) z hz') [
+           inl hza ↦
+             elim (mem_b_append_inv eqb (take known.merge.i known.args.a.now) [ known.element-a.value ] z (grind only (htake_a, hza))) [
+               inl hzi ↦
+                 (λ hlt'.
+                   let hpair : known.element-a.value
+                       ≤ get_or known.args.a.now (suc known.merge.i) 0 =
+                     sortedb_get_le known.args.a.now known.merge.i (suc known.merge.i)
+                       known.element-a.value
+                       (get_or known.args.a.now (suc known.merge.i) 0)
+                       known.merge.invariant.4 omega known.element-a.is
+                       (get_elem?-eq-get_or known.args.a.now 0
+                         (grind only (hlt', way.i-is, way.i.is))) in
+                   grind only (hlt', way.i-is, way.i.is, hpair, hle_a z hzi),
+                   λ hlt'. grind only (hlt', way.j-is,
+                     (known.merge.invariant.3 z
+                       (mem_b_append_left eqb _ _ z hzi)).1 (grind only (hlt', way.j-is))))
+             | inr hzea ↦
+                 (λ hlt'.
+                   let hpair : known.element-a.value
+                       ≤ get_or known.args.a.now (suc known.merge.i) 0 =
+                     sortedb_get_le known.args.a.now known.merge.i (suc known.merge.i)
+                       known.element-a.value
+                       (get_or known.args.a.now (suc known.merge.i) 0)
+                       known.merge.invariant.4 omega known.element-a.is
+                       (get_elem?-eq-get_or known.args.a.now 0
+                         (grind only (hlt', way.i-is, way.i.is))) in
+                   grind only (hlt', way.i-is, way.i.is, hpair,
+                     memberb_singleton known.element-a.value z hzea),
+                   λ hlt'. grind only (hlt', hgob, way.if-a-b.is, way.j-is,
+                     ap (λ n. get_or known.args.b.now n 0) way.j-is,
+                     memberb_singleton known.element-a.value z hzea))
+             ]
+         | inr hzb ↦
+             (λ hlt'.
+               let hpair : known.element-a.value
+                   ≤ get_or known.args.a.now (suc known.merge.i) 0 =
+                 sortedb_get_le known.args.a.now known.merge.i (suc known.merge.i)
+                   known.element-a.value
+                   (get_or known.args.a.now (suc known.merge.i) 0)
+                   known.merge.invariant.4 omega known.element-a.is
+                   (get_elem?-eq-get_or known.args.a.now 0
+                     (grind only (hlt', way.i-is, way.i.is))) in
+               grind only (hlt', way.i-is, way.i.is, hpair, hle_ba z hzb),
+               λ hlt'. grind only (hlt', way.j-is,
+                 (known.merge.invariant.3 z
+                   (mem_b_append_right eqb _ _ z hzb)).1
+                   (grind only (hlt', way.j-is))))
+         ],
+       known.merge.invariant.4, known.merge.invariant.5)
+  | inr way ↦
+      let hout : known.if-a-b.out
+          ≡ merge (take known.merge.i known.args.a.now)
+              (take (suc known.merge.j) known.args.b.now) =
+        grind only (way.out-is, way.push-else-a-b.ensures.value,
+          known.merge.invariant.2, htake_b,
+          merge_snoc_max_right (take known.merge.i known.args.a.now)
+            (take known.merge.j known.args.b.now) known.element-b.value
+            (sortedb_take known.merge.i known.args.a.now known.merge.invariant.4)
+            (sortedb_take known.merge.j known.args.b.now known.merge.invariant.5)
+            hle_ab hle_b, append_assoc) in
+      (grind only (way.i-is, known.merge.invariant.0),
+       grind only (way.j-is, way.j.is, hjlt),
+       grind only (hout, way.i-is, way.j-is, way.j.is),
+       λ z hz.
+         let hz' : memberb (take known.merge.i known.args.a.now
+             ++ take (suc known.merge.j) known.args.b.now) z ≡ true =
+           grind only (hz, way.i-is, way.j-is, way.j.is) in
+         elim (mem_b_append_inv eqb (take known.merge.i known.args.a.now) (take (suc known.merge.j) known.args.b.now) z hz') [
+           inl hza ↦
+             (λ hlt'. grind only (hlt', way.i-is,
+                ap (λ n. get_or known.args.a.now n 0) way.i-is,
+                (known.merge.invariant.3 z
+                  (mem_b_append_left eqb _ _ z hza)).0 (omega only (hlt', way.i-is))),
+              λ hlt'.
+                let hpair : known.element-b.value
+                    ≤ get_or known.args.b.now (suc known.merge.j) 0 =
+                  sortedb_get_le known.args.b.now known.merge.j (suc known.merge.j)
+                    known.element-b.value
+                    (get_or known.args.b.now (suc known.merge.j) 0)
+                    known.merge.invariant.5 omega known.element-b.is
+                    (get_elem?-eq-get_or known.args.b.now 0
+                      (grind only (hlt', way.j-is, way.j.is))) in
+                grind only (hlt', way.j-is, way.j.is, hpair, hgob,
+                  (known.merge.invariant.3 z
+                    (mem_b_append_left eqb _ _ z hza)).1 hjlt))
+         | inr hzb ↦
+             elim (mem_b_append_inv eqb (take known.merge.j known.args.b.now) [ known.element-b.value ] z (grind only (htake_b, hzb))) [
+               inl hzj ↦
+                 (λ hlt'. grind only (hlt', way.i-is,
+                    ap (λ n. get_or known.args.a.now n 0) way.i-is,
+                    (known.merge.invariant.3 z
+                      (mem_b_append_right eqb _ _ z hzj)).0
+                      (omega only (hlt', way.i-is))),
+                  λ hlt'.
+                    let hpair : known.element-b.value
+                        ≤ get_or known.args.b.now (suc known.merge.j) 0 =
+                      sortedb_get_le known.args.b.now known.merge.j (suc known.merge.j)
+                        known.element-b.value
+                        (get_or known.args.b.now (suc known.merge.j) 0)
+                        known.merge.invariant.5 omega known.element-b.is
+                        (get_elem?-eq-get_or known.args.b.now 0
+                          (grind only (hlt', way.j-is, way.j.is))) in
+                    grind only (hlt', way.j-is, way.j.is, hpair, hle_b z hzj))
+             | inr hzeb ↦
+                 (λ hlt'. grind only (hlt', hgoa, way.if-a-b.is, way.i-is,
+                    ap (λ n. get_or known.args.a.now n 0) way.i-is,
+                    memberb_singleton known.element-b.value z hzeb),
+                  λ hlt'.
+                    let hpair : known.element-b.value
+                        ≤ get_or known.args.b.now (suc known.merge.j) 0 =
+                      sortedb_get_le known.args.b.now known.merge.j (suc known.merge.j)
+                        known.element-b.value
+                        (get_or known.args.b.now (suc known.merge.j) 0)
+                        known.merge.invariant.5 omega known.element-b.is
+                        (get_elem?-eq-get_or known.args.b.now 0
+                          (grind only (hlt', way.j-is, way.j.is))) in
+                    grind only (hlt', way.j-is, way.j.is, hpair,
+                      memberb_singleton known.element-b.value z hzeb))
+             ]
+         ],
+       known.merge.invariant.4, known.merge.invariant.5)
+  ]
+
+pub median_twice-rest_a-preserved {𝓁} : median_twice-rest_a-preserved-goal {𝓁}
+median_twice-rest_a-preserved known =
+  let hilt : known.rest_a.i < length known.args.a.now =
+    grind only (known.rest_a-test.is, known.len-m.ensures.value) in
+  let hgoa : get_or known.args.a.now known.rest_a.i 0 ≡ known.element-a.value =
+    grind only (get_elem?-eq-get_or known.args.a.now 0 hilt, known.element-a.is) in
+  let hle_a : (z : ℕ) → memberb (take known.rest_a.i known.args.a.now) z ≡ true
+      → z ≤ known.element-a.value =
+    λ z hz. grind only (hgoa,
+      (known.rest_a.invariant.3 z
+        (mem_b_append_left eqb _ _ z hz)).0 hilt) in
+  let hle_ba : (z : ℕ) → memberb (take known.merge.j known.args.b.now) z ≡ true
+      → z ≤ known.element-a.value =
+    λ z hz. grind only (hgoa,
+      (known.rest_a.invariant.3 z
+        (mem_b_append_right eqb _ _ z hz)).0 hilt) in
+  let htake_a : take (suc known.rest_a.i) known.args.a.now
+      ≡ take known.rest_a.i known.args.a.now ++ [ known.element-a.value ] =
+    take_at _ known.rest_a.i known.element-a.is in
+  let hpair : (hlt' : suc known.rest_a.i < length known.args.a.now)
+      → known.element-a.value ≤ get_or known.args.a.now (suc known.rest_a.i) 0 =
+    λ hlt'. sortedb_get_le known.args.a.now known.rest_a.i (suc known.rest_a.i)
+      known.element-a.value (get_or known.args.a.now (suc known.rest_a.i) 0)
+      known.rest_a.invariant.4 omega known.element-a.is
+      (get_elem?-eq-get_or known.args.a.now 0 hlt') in
+  (grind only (known.i.is, hilt),
+   known.rest_a.invariant.1,
+   grind only (known.push-2.ensures.value, known.rest_a.invariant.2, htake_a,
+     merge_snoc_max (take known.rest_a.i known.args.a.now)
+       (take known.merge.j known.args.b.now) known.element-a.value
+       (sortedb_take known.rest_a.i known.args.a.now known.rest_a.invariant.4)
+       (sortedb_take known.merge.j known.args.b.now known.rest_a.invariant.5)
+       hle_a hle_ba, append_assoc, known.i.is),
+   λ z hz.
+     let hz' : memberb (take (suc known.rest_a.i) known.args.a.now
+         ++ take known.merge.j known.args.b.now) z ≡ true =
+       grind only (hz, known.i.is) in
+     elim (mem_b_append_inv eqb (take (suc known.rest_a.i) known.args.a.now)
+       (take known.merge.j known.args.b.now) z hz') [
+       inl hza ↦
+         elim (mem_b_append_inv eqb (take known.rest_a.i known.args.a.now)
+           [ known.element-a.value ] z (grind only (htake_a, hza))) [
+           inl hzi ↦
+             (λ hlt'. grind only (hlt', known.i.is, hpair (grind only (hlt', known.i.is)),
+                hle_a z hzi),
+              λ hlt'. grind only (hlt',
+                (known.rest_a.invariant.3 z
+                  (mem_b_append_left eqb _ _ z hzi)).1 hlt'))
+         | inr hzea ↦
+             (λ hlt'. grind only (hlt', known.i.is, hpair (grind only (hlt', known.i.is)),
+                memberb_singleton known.element-a.value z hzea),
+              λ hlt'. grind only (hlt', known.rest_a.invariant.6 hilt))
+         ]
+     | inr hzb ↦
+         (λ hlt'. grind only (hlt', known.i.is, hpair (grind only (hlt', known.i.is)),
+            hle_ba z hzb),
+          λ hlt'. grind only (hlt',
+            (known.rest_a.invariant.3 z
+              (mem_b_append_right eqb _ _ z hzb)).1 hlt'))
+     ],
+   known.rest_a.invariant.4, known.rest_a.invariant.5,
+   λ hlt'. known.rest_a.invariant.6 hilt)
+
+pub median_twice-rest_b-preserved {𝓁} : median_twice-rest_b-preserved-goal {𝓁}
+median_twice-rest_b-preserved known =
+  let hjlt : known.rest_b.j < length known.args.b.now =
+    grind only (known.rest_b-test.is, known.len-n.ensures.value) in
+  let hgob : get_or known.args.b.now known.rest_b.j 0 ≡ known.element-b.value =
+    grind only (get_elem?-eq-get_or known.args.b.now 0 hjlt, known.element-b.is) in
+  let hle_b : (z : ℕ) → memberb (take known.rest_b.j known.args.b.now) z ≡ true
+      → z ≤ known.element-b.value =
+    λ z hz. grind only (hgob,
+      (known.rest_b.invariant.3 z
+        (mem_b_append_right eqb _ _ z hz)).1 hjlt) in
+  let hle_ab : (z : ℕ) → memberb (take known.rest_a.i known.args.a.now) z ≡ true
+      → z ≤ known.element-b.value =
+    λ z hz. grind only (hgob,
+      (known.rest_b.invariant.3 z
+        (mem_b_append_left eqb _ _ z hz)).1 hjlt) in
+  let htake_b : take (suc known.rest_b.j) known.args.b.now
+      ≡ take known.rest_b.j known.args.b.now ++ [ known.element-b.value ] =
+    take_at _ known.rest_b.j known.element-b.is in
+  let hpair : (hlt' : suc known.rest_b.j < length known.args.b.now)
+      → known.element-b.value ≤ get_or known.args.b.now (suc known.rest_b.j) 0 =
+    λ hlt'. sortedb_get_le known.args.b.now known.rest_b.j (suc known.rest_b.j)
+      known.element-b.value (get_or known.args.b.now (suc known.rest_b.j) 0)
+      known.rest_b.invariant.5 omega known.element-b.is
+      (get_elem?-eq-get_or known.args.b.now 0 hlt') in
+  (known.rest_b.invariant.0,
+   grind only (known.j.is, hjlt),
+   grind only (known.push-3.ensures.value, known.rest_b.invariant.2, htake_b,
+     merge_snoc_max_right (take known.rest_a.i known.args.a.now)
+       (take known.rest_b.j known.args.b.now) known.element-b.value
+       (sortedb_take known.rest_a.i known.args.a.now known.rest_b.invariant.4)
+       (sortedb_take known.rest_b.j known.args.b.now known.rest_b.invariant.5)
+       hle_ab hle_b, append_assoc, known.j.is),
+   λ z hz.
+     let hz' : memberb (take known.rest_a.i known.args.a.now
+         ++ take (suc known.rest_b.j) known.args.b.now) z ≡ true =
+       grind only (hz, known.j.is) in
+     elim (mem_b_append_inv eqb (take known.rest_a.i known.args.a.now)
+       (take (suc known.rest_b.j) known.args.b.now) z hz') [
+       inl hza ↦
+         (λ hlt'. grind only (hlt',
+            (known.rest_b.invariant.3 z
+              (mem_b_append_left eqb _ _ z hza)).0 hlt'),
+          λ hlt'. grind only (hlt', known.j.is,
+            hpair (grind only (hlt', known.j.is)), hgob,
+            (known.rest_b.invariant.3 z
+              (mem_b_append_left eqb _ _ z hza)).1 hjlt))
+     | inr hzb ↦
+         elim (mem_b_append_inv eqb (take known.rest_b.j known.args.b.now)
+           [ known.element-b.value ] z (grind only (htake_b, hzb))) [
+           inl hzj ↦
+             (λ hlt'. grind only (hlt',
+                (known.rest_b.invariant.3 z
+                  (mem_b_append_right eqb _ _ z hzj)).0 hlt'),
+              λ hlt'. grind only (hlt', known.j.is,
+                hpair (grind only (hlt', known.j.is)), hle_b z hzj))
+         | inr hzeb ↦
+             (λ hlt'. grind only (hlt', known.rest_b.invariant.6 hjlt),
+              λ hlt'. grind only (hlt', known.j.is,
+                hpair (grind only (hlt', known.j.is)),
+                memberb_singleton known.element-b.value z hzeb))
+         ]
+     ],
+   known.rest_b.invariant.4, known.rest_b.invariant.5,
+   λ hlt'. known.rest_b.invariant.6 hjlt)

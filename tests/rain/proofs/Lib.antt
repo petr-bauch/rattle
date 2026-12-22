@@ -1,0 +1,66 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_lists
+from Rattle.rain.crate.needs use trap_rain-returns-goal, trap_rain-overflow_add-total-goal
+from Rattle.rain.specs use cell, cell_of_get, height_le_left, height_le_right, mx, mx_append_singleton, mx_ge, mx_ge_start, sumf, sumf_mono, trap
+-- the imports above
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌*◌, ◌*ℤ◌, ◌+◌,
+    ◌++◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set, take-length
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+from native.List use drop-length
+
+pub ruleset default_tactic =
+  (auto, with_elements, with_lists, elements, lengths, mx_append_singleton, mx_ge,
+   mx_ge_start, cell_of_get, height_le_left, height_le_right, sumf_mono,
+   take_next, drop_next, at_front, at_set_same, at_set_other, drop-length)
+
+pub trap_rain-returns {𝓁} : trap_rain-returns-goal {𝓁}
+trap_rain-returns known = grind (known.sum.invariant, known.sum-test.is)
+
+pub trap_rain-overflow_add-total {𝓁} : trap_rain-overflow_add-total-goal {𝓁}
+trap_rain-overflow_add-total known =
+  let xs : List ℕ = known.args.height.now in
+  let i2 : ℕ = known.sum.i2 in
+  let hh : ℕ = known.element-height.value in
+  let hmono : sumf (cell xs) (suc i2) ≤ sumf (cell xs) (length xs) =
+    sumf_mono (cell xs) (suc i2) (length xs)
+      (omega only (known.sum-test.is, known.len-n.ensures.value, known.sum.invariant.bound)) in
+  let hsum : sumf (cell xs) (suc i2) ≡ sumf (cell xs) i2 + cell xs i2 = refl in
+  let htrap : sumf (cell xs) (length xs) ≡ trap xs = refl in
+  let hcell : cell xs i2
+      ≡ min (mx 0 (take (suc i2) xs)) (mx 0 (drop i2 xs)) - hh =
+    cell_of_get xs i2 hh known.element-height.is in
+  let hleft : known.element-value.value ≡ mx 0 (take (suc i2) xs) =
+    known.sum.invariant.left_max i2 known.element-value.value
+      (grind only (known.deref.ensures.value, known.element-value.is)) in
+  let hright : known.element-value-2.value ≡ mx 0 (drop i2 xs) =
+    known.sum.invariant.right_max i2 known.element-value-2.value
+      (grind only (known.deref-2.ensures.value, known.element-value-2.is)) in
+  elim known.if-deref-deref.branch [
+    inl way ↦
+      let hm : known.if-deref-deref.m ≡ mx 0 (take (suc i2) xs) =
+        grind only (way.m-is, hleft,
+          known.sum.invariant.left_max i2 way.element-value-3.value
+            (grind only (way.deref-m.ensures.value, way.element-value-3.is))) in
+      grind (known.sum.invariant.total_eq, known.requires.fits, hmono, hsum, htrap, hcell, hm, hright, way.if-deref-deref.is)
+  | inr way ↦
+      let hm : known.if-deref-deref.m ≡ mx 0 (drop i2 xs) =
+        grind only (way.m-is, hright,
+          known.sum.invariant.right_max i2 way.element-value-3.value
+            (grind only (way.deref-m-else-deref-deref.ensures.value, way.element-value-3.is))) in
+      grind (known.sum.invariant.total_eq, known.requires.fits, hmono, hsum, htrap, hcell, hm, hleft, way.if-deref-deref.is)
+  ]

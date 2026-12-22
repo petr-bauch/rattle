@@ -1,0 +1,51 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+#![targets("x86_64-linux")]
+
+/// LeetCode 42: how much rain water a histogram traps.
+///
+/// `left[i]` is the highest bar at or to the left of `i`, `right[i]`
+/// the highest at or to the right, and the water above bar `i` is
+/// `min(left[i], right[i]) - height[i]`. The answer is the sum over
+/// all bars, which must fit a `u32`, as it does on LeetCode.
+#[total]
+pub fn trap_rain(height: &[u32]) -> u32
+    requires fits { specs.trap height.now ≤ 4294967295 }
+    ensures { result ≡ specs.trap height.now }
+{
+    let n = height.len();
+    let mut left: Vec<u32> = Vec::new();
+    let mut lm: u32 = 0;
+    let mut i = 0;
+    'lscan: while i < n {
+        if height[i] > lm {
+            lm = height[i];
+        }
+        left.push(lm);
+        i += 1;
+    }
+    let mut right: Vec<u32> = Vec::new();
+    let mut j = 0;
+    'rfill: while j < n {
+        right.push(0);
+        j += 1;
+    }
+    let mut rm: u32 = 0;
+    let mut k = n;
+    'rscan: while k > 0 {
+        k -= 1;
+        if height[k] > rm {
+            rm = height[k];
+        }
+        right[k] = rm;
+    }
+    let mut total: u32 = 0;
+    let mut i2 = 0;
+    'sum: while i2 < n {
+        let m = if left[i2] < right[i2] { left[i2] } else { right[i2] };
+        total += m - height[i2];
+        i2 += 1;
+    }
+    total
+}

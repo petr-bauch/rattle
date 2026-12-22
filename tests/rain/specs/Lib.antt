@@ -1,0 +1,108 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- LeetCode 42 specification: trapping rain water over a bar height
+-- list, from prefix and suffix maxima.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌*◌, ◌*ℤ◌, ◌+◌,
+    ◌++◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- Folded maxima and sums over a prefix: rain-water facts.
+-- The maximum of a list of numbers, folded from a starting value `m`
+-- (0 for the maximum of the list itself).
+abbrev pub mx : ℕ → List ℕ → ℕ
+mx m [] = m
+mx m (x ∷ xs) = mx (max m x) xs
+
+-- Appending one entry raises the folded maximum to the larger of the
+-- old maximum and the new entry.
+pub mx_append_singleton : (m : ℕ) (xs : List ℕ) (p : ℕ)
+  → mx m (xs ++ [ p ]) ≡ max (mx m xs) p
+mx_append_singleton m [] p = grind
+mx_append_singleton m (x ∷ xs) p = mx_append_singleton (max m x) xs p
+
+-- Folding from a larger start ends at least as large.
+pub mx_ge_start : (m : ℕ) (xs : List ℕ) → m ≤ mx m xs
+mx_ge_start m [] = omega
+mx_ge_start m (x ∷ xs) = omega only (mx_ge_start (max m x) xs)
+
+-- The fold from `m` is the maximum of `m` and the fold from 0.
+pub mx_ge : (m : ℕ) (xs : List ℕ) → mx m xs ≡ max m (mx 0 xs)
+mx_ge m [] = grind
+mx_ge m (x ∷ xs) = grind (mx_ge (max m x) xs, mx_ge x xs)
+
+-- Every entry is at most the fold from 0 over the whole list.
+pub mx_ge_get : (xs : List ℕ) (i x : ℕ)
+  → get_elem? xs i ≡ Some x → x ≤ mx 0 xs
+mx_ge_get [] i x h = absurd (grind (elements, h))
+mx_ge_get (y ∷ ys) zero x h = grind (mx_ge_start x ys, elements, h)
+mx_ge_get (y ∷ ys) (suc i) x h =
+  let ih : x ≤ mx 0 ys = mx_ge_get ys i x h in
+  let step : mx 0 (y ∷ ys) ≡ max (max 0 y) (mx 0 ys) = mx_ge (max 0 y) ys in
+  grind only (step, ih)
+
+
+-- The sum of `f` over the first `n` indices.
+abbrev pub sumf : (ℕ → ℕ) → ℕ → ℕ
+sumf _ zero = 0
+sumf f (suc n) = sumf f n + f n
+
+-- A longer sum is at least a shorter one.
+pub sumf_mono : (f : ℕ → ℕ) (a b : ℕ) → a ≤ b → sumf f a ≤ sumf f b
+sumf_mono f a zero h = let e : a ≡ 0 = omega only (h) in grind (e)
+sumf_mono f a (suc b) h =
+  let hsplit : (a ≤ b) ⊎ (a ≡ suc b) = omega only (h) in
+  elim hsplit [
+    inl hlt ↦ let ih : sumf f a ≤ sumf f b = sumf_mono f a b hlt in omega only (ih)
+  | inr heq ↦ grind (heq)
+  ]
+
+
+-- The water trapped above bar `i`: the lower of the highest bar at or
+-- to its left and at or to its right, less the bar itself.
+abbrev pub cell : List ℕ → ℕ → ℕ
+cell xs i = min (mx 0 (take (suc i) xs)) (mx 0 (drop i xs)) - get_or xs i 0
+
+-- The total trapped rain water over a histogram.
+abbrev pub trap : List ℕ → ℕ
+trap xs = sumf (cell xs) (length xs)
+
+-- The sum loop's invariant, with named components.
+pub record SumInv (i2 total : ℕ) (height left right : List ℕ) : Type 0 where
+  pub bound : i2 ≤ length height
+  pub total_eq : total ≡ sumf (cell height) i2
+  pub left_len : length left ≡ length height
+  pub right_len : length right ≡ length height
+  pub left_max : (j x : ℕ) → get_elem? left j ≡ Some x → x ≡ mx 0 (take (suc j) height)
+  pub right_max : (j x : ℕ) → get_elem? right j ≡ Some x → x ≡ mx 0 (drop j height)
+
+-- The water above bar `i`, when the bar's height is known.
+pub cell_of_get : (xs : List ℕ) (i h : ℕ)
+  → get_elem? xs i ≡ Some h
+  → cell xs i ≡ min (mx 0 (take (suc i) xs)) (mx 0 (drop i xs)) - h
+cell_of_get xs i h he =
+  let hlt : i < length xs = grind (elements, lengths, he) in
+  grind only (get_elem?-eq-get_or xs 0 hlt, he)
+
+-- A bar is no higher than the highest bar at or to its left, nor than
+-- the highest at or to its right.
+pub height_le_left : (xs : List ℕ) (i h : ℕ)
+  → get_elem? xs i ≡ Some h → h ≤ mx 0 (take (suc i) xs)
+height_le_left xs i h he =
+  grind (take_next xs i he, mx_append_singleton)
+
+pub height_le_right : (xs : List ℕ) (i h : ℕ)
+  → get_elem? xs i ≡ Some h → h ≤ mx 0 (drop i xs)
+height_le_right xs i h he =
+  grind (drop_next, he, mx_ge_start)

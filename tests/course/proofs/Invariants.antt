@@ -1,0 +1,63 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.course.crate.given use topo_order-given
+from Rattle.course.specs use before, edge, erasev, has_predb, nodupb, seq_to
+from RattleGenerated.Prelude use length, take, drop
+from Rattle.lemmas.specs use memberb
+-- the imports above
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌*◌, ◌*ℤ◌, ◌+◌,
+    ◌++◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- The order built so far and the remaining courses together contain
+-- every course exactly once (as length, duplicate-freeness and
+-- membership), and every edge into an ordered course comes from an
+-- earlier ordered course.
+-- The scan records a source when it finds one, and otherwise that
+-- every scanned course has a remaining predecessor.
+abbrev pub topo_order {𝓁} : topo_order-given {𝓁, _}
+topo_order = record {
+  init = λ now. now.i ≤ length now.graph.now
+    × now.remaining ≡ seq_to now.i;
+  init-measure = λ now. length now.graph - now.i;
+  main = λ now. length (now.order ++ now.remaining) ≡ length now.graph.now
+    × nodupb now.order ≡ true
+    × nodupb now.remaining ≡ true
+    × ((x : ℕ) → memberb now.order x ≡ true → memberb now.remaining x ≡ false)
+    × ((x : ℕ) → x < length now.graph.now
+        → memberb (now.order ++ now.remaining) x ≡ true)
+    × ((x : ℕ) → memberb (now.order ++ now.remaining) x ≡ true
+        → x < length now.graph.now)
+    × ((u v : ℕ) → edge now.graph.now u v → memberb now.order v ≡ true
+        → before now.order u v ≡ true);
+  main-measure = λ now. length now.remaining;
+  scan = λ now.
+    ((j' v : ℕ) → get_elem? now.remaining j' ≡ Some v → j' < now.j
+      → now.found ≡ false → has_predb now.graph.now now.remaining v ≡ true)
+    × (now.found ≡ true → memberb now.remaining now.src ≡ true)
+    × (now.found ≡ true → has_predb now.graph.now now.remaining now.src ≡ false);
+  scan-measure = λ now. length now.remaining - now.j;
+  pred = λ now. now.has_pred
+    ≡ has_predb now.graph.now (take now.u2 now.remaining) now.v;
+  pred-measure = λ now. length now.remaining - now.u2;
+  edges = λ now. now.e ≤ length (get_or now.graph.now now.u [])
+    × now.hit ≡ memberb (take now.e (get_or now.graph.now now.u [])) now.v;
+  edges-measure = λ now. length (get_or now.graph now.u []) - now.e;
+  filter = λ now. now.t ≤ length now.remaining
+    × now.next ≡ erasev (take now.t now.remaining) now.src;
+  filter-measure = λ now. length now.remaining - now.t;
+}

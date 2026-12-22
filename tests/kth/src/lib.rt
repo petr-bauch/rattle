@@ -1,0 +1,40 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+#![targets("x86_64-linux")]
+
+/// LeetCode 215: the kth largest element (1-based, duplicates count).
+///
+/// Builds the sorted list by inserting each element into the sorted
+/// prefix built so far, then reads off the element at index
+/// `length - k` of the sorted list.
+#[total]
+pub fn kth_largest(items: &[u32], k: u32) -> u32
+    requires pos { 0 < k }
+    requires inrange { k ≤ length items.now }
+    ensures { result ≡ specs.kth_largest items.now k }
+{
+    let n = items.len();
+    let mut s: Vec<u32> = Vec::new();
+    let mut i = 0;
+    'build: while i < n {
+        let x = items[i];
+        let mut out: Vec<u32> = Vec::new();
+        let mut j = 0;
+        let mut inserted = false;
+        'ins: while j < s.len() {
+            if !inserted && x <= s[j] {
+                out.push(x);
+                inserted = true;
+            }
+            out.push(s[j]);
+            j += 1;
+        }
+        if !inserted {
+            out.push(x);
+        }
+        s = out;
+        i += 1;
+    }
+    s[n - (k as usize)]
+}
