@@ -1,0 +1,290 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Explicit 2-run non-interference corollaries for `cswap_u64` and `chacha20_qr`,
+-- plus a machine-checked refutation showing that `leaky_code` (which branches on `choice == 0`)
+-- cannot satisfy `HasCtSwapGuarantee` for ANY `(trace_fn, steps_fn)`.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleAssembly.Body use IsValid, array, passed, unsigned
+from RattleAssembly.Calls use
+    AreApart, Area, Entry, IsEntry, IsExit, area, area_at, areas_of, element, found_in,
+    registers_at, rights_to
+from RattleAssembly.Machine use Memory
+from RattleAssembly.State use
+    Register, Registers, bytes, lane, r10, r11, r12, r13, r14, r15, r8, r9, rax, rbp, rbx, rcx,
+    rdi, rdx, rsi, rsp, size32, size64, size8, unknown_flags
+use Rattle.ct_crypto.crate.proofs.CSwap as CSwapProof
+use Rattle.ct_crypto.crate.proofs.ChaCha20 as ChaChaProof
+use Rattle.ct_crypto.crate.proofs.ChaCha20Block as ChaChaBlockProof
+from RattleAssembly.ConstantTime use
+    RunsWithLeakage, Trace, ev_branch, ev_jump, ev_load, ev_op, ev_ret, ev_store, wl_branches,
+    wl_jumps, wl_passes, wl_performs, wl_returns
+from RattleAssembly.Proofs.ConstantTime use wl_deterministic
+from Rattle.ct_crypto.specs.CSwap use
+    HasCtSwapGuarantee, code, cswap_args, cswap_left, expected_steps, expected_trace, leaky_code
+from Rattle.ct_crypto.specs.ChaCha20 use chacha_args, qr_list
+use Rattle.ct_crypto.specs.ChaCha20 as ChaChaSpec
+from Rattle.ct_crypto.specs.ChaCha20Block use chacha20_block_list, chacha_block_args
+use Rattle.ct_crypto.specs.ChaCha20Block as ChaChaBlockSpec
+from native.Bool use eqb
+from native.List use length
+from std.Bool use cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use none, some
+from std.Path use refl, sym, ◌∙◌, ◌≡◌
+
+-- ## 1. Explicit 2-run non-interference corollaries
+
+pub cswap_noninterference :
+    (a1 b1 a2 b2 : List ℕ) (c1 c2 : ℕ)
+    (e1 e2 : Entry)
+    → length a1 ≡ length b1 → length a2 ≡ length b2
+    → length a1 ≡ length a2
+    → e1.general rdi ≡ e2.general rdi
+    → e1.general rdx ≡ e2.general rdx
+    → ((c1 ≡ 0) ⊎ (c1 ≡ 1)) → ((c2 ≡ 0) ⊎ (c2 ≡ 1))
+    → IsValid (array (unsigned size64) (length a1)) a1
+    → IsValid (array (unsigned size64) (length b1)) b1
+    → IsValid (array (unsigned size64) (length a2)) a2
+    → IsValid (array (unsigned size64) (length b2)) b2
+    → IsEntry e1 (passed (cswap_args a1 b1 c1) (cswap_left a1 b1 c1))
+    → IsEntry e2 (passed (cswap_args a2 b2 c2) (cswap_left a2 b2 c2))
+    → (t1 t2 : Trace) (n1 n2 : ℕ)
+    → (let areas1 = areas_of e1 (passed (cswap_args a1 b1 c1) (cswap_left a1 b1 c1)) 0 in
+       RunsWithLeakage code (rights_to areas1)
+         (λ s m. IsExit e1 (passed (cswap_args a1 b1 c1) (cswap_left a1 b1 c1)) none s
+           λ k. element (area_at areas1 k) m)
+         code (registers_at e1) e1.memory t1 n1)
+    → (let areas2 = areas_of e2 (passed (cswap_args a2 b2 c2) (cswap_left a2 b2 c2)) 0 in
+       RunsWithLeakage code (rights_to areas2)
+         (λ s m. IsExit e2 (passed (cswap_args a2 b2 c2) (cswap_left a2 b2 c2)) none s
+           λ k. element (area_at areas2 k) m)
+         code (registers_at e2) e2.memory t2 n2)
+    → (t1 ≡ t2) × (n1 ≡ n2)
+cswap_noninterference a1 b1 a2 b2 c1 c2 e1 e2 sl1 sl2 same_n same_a same_b bc1 bc2
+    va1 vb1 va2 vb2 ke1 ke2 t1 t2 n1 n2 r1 r2 =
+    let d1 = wl_deterministic r1 (CSwapProof.claims a1 b1 c1 sl1 bc1 e1 va1 vb1 ke1) in
+    let d2 = wl_deterministic r2 (CSwapProof.claims a2 b2 c2 sl2 bc2 e2 va2 vb2 ke2) in
+    (d1.0 ∙ rw (same_a, same_b, same_n) (sym d2.0),
+      d1.1 ∙ rw same_n (sym d2.1))
+
+pub chacha20_noninterference :
+    (st1 st2 : List ℕ) (e1 e2 : Entry)
+    → e1.general rdi ≡ e2.general rdi
+    → IsValid (array (unsigned size32) 4) st1
+    → IsValid (array (unsigned size32) 4) st2
+    → IsEntry e1 (passed (chacha_args st1) (qr_list st1, tt))
+    → IsEntry e2 (passed (chacha_args st2) (qr_list st2, tt))
+    → (t1 t2 : Trace) (n1 n2 : ℕ)
+    → (let areas1 = areas_of e1 (passed (chacha_args st1) (qr_list st1, tt)) 0 in
+       RunsWithLeakage ChaChaSpec.code (rights_to areas1)
+         (λ s m. IsExit e1 (passed (chacha_args st1) (qr_list st1, tt)) none s
+           λ k. element (area_at areas1 k) m)
+         ChaChaSpec.code (registers_at e1) e1.memory t1 n1)
+    → (let areas2 = areas_of e2 (passed (chacha_args st2) (qr_list st2, tt)) 0 in
+       RunsWithLeakage ChaChaSpec.code (rights_to areas2)
+         (λ s m. IsExit e2 (passed (chacha_args st2) (qr_list st2, tt)) none s
+           λ k. element (area_at areas2 k) m)
+         ChaChaSpec.code (registers_at e2) e2.memory t2 n2)
+    → (t1 ≡ t2) × (n1 ≡ n2)
+chacha20_noninterference st1 st2 e1 e2 same_rdi vs1 vs2 ke1 ke2 t1 t2 n1 n2 r1 r2 =
+    let d1 = wl_deterministic r1 (ChaChaProof.claims.runs st1 e1 vs1 ke1) in
+    let d2 = wl_deterministic r2 (ChaChaProof.claims.runs st2 e2 vs2 ke2) in
+    (d1.0 ∙ rw same_rdi (sym d2.0), d1.1 ∙ sym d2.1)
+
+pub chacha20_block_noninterference :
+    (st1 out1 st2 out2 : List ℕ) (e1 e2 : Entry)
+    → e1.general rdi ≡ e2.general rdi
+    → e1.general rsi ≡ e2.general rsi
+    → IsValid (array (unsigned size32) 16) st1
+    → IsValid (array (unsigned size32) 16) out1
+    → IsValid (array (unsigned size32) 16) st2
+    → IsValid (array (unsigned size32) 16) out2
+    → IsEntry e1 (passed (chacha_block_args st1 out1) (chacha20_block_list st1, tt))
+    → IsEntry e2 (passed (chacha_block_args st2 out2) (chacha20_block_list st2, tt))
+    → (t1 t2 : Trace) (n1 n2 : ℕ)
+    → (let areas1 = areas_of e1 (passed (chacha_block_args st1 out1) (chacha20_block_list st1, tt)) 0 in
+       RunsWithLeakage ChaChaBlockSpec.code (rights_to areas1)
+         (λ s m. IsExit e1 (passed (chacha_block_args st1 out1) (chacha20_block_list st1, tt)) none s
+           λ k. element (area_at areas1 k) m)
+         ChaChaBlockSpec.code (registers_at e1) e1.memory t1 n1)
+    → (let areas2 = areas_of e2 (passed (chacha_block_args st2 out2) (chacha20_block_list st2, tt)) 0 in
+       RunsWithLeakage ChaChaBlockSpec.code (rights_to areas2)
+         (λ s m. IsExit e2 (passed (chacha_block_args st2 out2) (chacha20_block_list st2, tt)) none s
+           λ k. element (area_at areas2 k) m)
+         ChaChaBlockSpec.code (registers_at e2) e2.memory t2 n2)
+    → (t1 ≡ t2) × (n1 ≡ n2)
+chacha20_block_noninterference st1 out1 st2 out2 e1 e2 same_rdi same_rsi vs1 vo1 vs2 vo2 ke1 ke2
+    t1 t2 n1 n2 r1 r2 =
+    let d1 = wl_deterministic r1 (ChaChaBlockProof.claims.holds st1 out1 e1 vs1 vo1 ke1) in
+    let d2 = wl_deterministic r2 (ChaChaBlockProof.claims.holds st2 out2 e2 vs2 vo2 ke2) in
+    (d1.0 ∙ rw (same_rdi, same_rsi) (sym d2.0), d1.1 ∙ sym d2.1)
+
+-- ## 2. Negative test: machine-checked refutation of `leaky_code`
+
+-- Concrete memory: a = [0] at 0x10000, b = [1] at 0x20000, 0 elsewhere.
+abbrev zero_mem : Memory
+zero_mem a = cond (eqb a 0x20000) 1 0
+
+abbrev mk_entry : (choice : ℕ) → Entry
+mk_entry choice = record {
+  general = λ r.
+    elim r [
+      | rax ↦ 0 | rcx ↦ 1 | rdx ↦ 0x20000 | rbx ↦ 0
+      | rsp ↦ 0x30008 | rbp ↦ 0 | rsi ↦ 1 | rdi ↦ 0x10000
+      | r8 ↦ choice | r9 ↦ 0 | r10 ↦ 0 | r11 ↦ 0
+      | _ ↦ 0
+    ];
+  vector = λ _. 0;
+  mask = λ _. 0;
+  memory = zero_mem;
+}
+
+area_at_ge4 : (a0 a1 a2 a3 : Area) (k : ℕ) → 4 ≤ k
+    → area_at (a0 ∷ a1 ∷ a2 ∷ a3 ∷ []) k ≡ area 0 size8 0 false
+area_at_ge4 _ _ _ _ zero h = absurd omega
+area_at_ge4 _ _ _ _ (suc zero) h = absurd omega
+area_at_ge4 _ _ _ _ (suc (suc zero)) h = absurd omega
+area_at_ge4 _ _ _ _ (suc (suc (suc zero))) h = absurd omega
+area_at_ge4 _ _ _ _ (suc (suc (suc (suc _)))) _ = refl
+
+-- Direct proof that `mk_entry` satisfies `IsEntry` for a = [0], b = [1], choice ∈ {0, 1}.
+mk_is_entry : (choice : ℕ) → choice < 2 ^ 64
+    → IsEntry (mk_entry choice) (passed (cswap_args [ 0 ] [ 1 ] choice) (cswap_left [ 0 ] [ 1 ] choice))
+unfolding RattleAssembly.State.joined
+mk_is_entry choice hc = record {
+  are_words = λ r. elim r as (λ x. (mk_entry choice).general x < 2 ^ 64) [
+    | rax ↦ omega | rcx ↦ omega | rdx ↦ omega | rbx ↦ omega
+    | rsp ↦ omega | rbp ↦ omega | rsi ↦ omega | rdi ↦ omega
+    | r8 ↦ hc | r9 ↦ omega | r10 ↦ omega | r11 ↦ omega
+    | r12 ↦ omega | r13 ↦ omega | r14 ↦ omega | r15 ↦ omega
+  ];
+  are_vectors = λ _. omega;
+  are_masks = λ _. omega;
+  passes = ((omega, omega),
+    (refl, ((omega, omega), (refl, (refl, (omega, omega, (omega, omega)))))));
+  are_apart = λ k other addr kw hk ho.
+      let ck : (k ≡ 0) ⊎ ((k ≡ 1) ⊎ ((k ≡ 2) ⊎ ((k ≡ 3) ⊎ (4 ≤ k)))) = omega in
+      let co : (other ≡ 0) ⊎ ((other ≡ 1) ⊎ ((other ≡ 2) ⊎ ((other ≡ 3) ⊎ (4 ≤ other)))) = omega in
+      elim ck [
+        | inl e0 ↦
+            let b0 : 0x10000 ≤ addr × addr < 0x10008 = rw e0 at hk in
+            elim co [
+              | inl o0 ↦ o0 ∙ sym e0
+              | inr (inl o1) ↦ let b1 : 0x20000 ≤ addr × addr < 0x20008 = rw o1 at ho in absurd (omega (b0, b1))
+              | inr (inr (inl o2)) ↦ let b2 : 0x2fc08 ≤ addr × addr < 0x30008 = rw o2 at ho in absurd (omega (b0, b2))
+              | inr (inr (inr (inl o3))) ↦ let b3 : 0x30010 ≤ addr × addr < 0x30010 = rw o3 at ho in absurd (omega b3)
+              | inr (inr (inr (inr o4))) ↦ absurd (omega (rw (area_at_ge4 _ _ _ _ other o4) at ho))
+            ]
+        | inr (inl e1) ↦
+            let b1 : 0x20000 ≤ addr × addr < 0x20008 = rw e1 at hk in
+            elim co [
+              | inl o0 ↦ let b0 : 0x10000 ≤ addr × addr < 0x10008 = rw o0 at ho in absurd (omega (b1, b0))
+              | inr (inl o1) ↦ o1 ∙ sym e1
+              | inr (inr (inl o2)) ↦ let b2 : 0x2fc08 ≤ addr × addr < 0x30008 = rw o2 at ho in absurd (omega (b1, b2))
+              | inr (inr (inr (inl o3))) ↦ let b3 : 0x30010 ≤ addr × addr < 0x30010 = rw o3 at ho in absurd (omega b3)
+              | inr (inr (inr (inr o4))) ↦ absurd (omega (rw (area_at_ge4 _ _ _ _ other o4) at ho))
+            ]
+        | inr (inr (inl e2)) ↦
+            let b2 : 0x2fc08 ≤ addr × addr < 0x30008 = rw e2 at hk in
+            elim co [
+              | inl o0 ↦ let b0 : 0x10000 ≤ addr × addr < 0x10008 = rw o0 at ho in absurd (omega (b2, b0))
+              | inr (inl o1) ↦ let b1 : 0x20000 ≤ addr × addr < 0x20008 = rw o1 at ho in absurd (omega (b2, b1))
+              | inr (inr (inl o2)) ↦ o2 ∙ sym e2
+              | inr (inr (inr (inl o3))) ↦ let b3 : 0x30010 ≤ addr × addr < 0x30010 = rw o3 at ho in absurd (omega b3)
+              | inr (inr (inr (inr o4))) ↦ absurd (omega (rw (area_at_ge4 _ _ _ _ other o4) at ho))
+            ]
+        | inr (inr (inr (inl e3))) ↦ absurd (grind_qf (rw e3 at kw))
+        | inr (inr (inr (inr e4))) ↦ absurd (grind_qf (rw (area_at_ge4 _ _ _ _ k e4) at kw))
+      ];
+  holds = λ k idx hidx.
+      let ck : (k ≡ 0) ⊎ ((k ≡ 1) ⊎ ((k ≡ 2) ⊎ ((k ≡ 3) ⊎ (4 ≤ k)))) = omega in
+      elim ck [
+        | inl e0 ↦
+            let h0 : idx < 1 = rw e0 at hidx in
+            let i0 : idx ≡ 0 = omega h0 in
+            rw (e0, i0) refl
+        | inr (inl e1) ↦
+            let h1 : idx < 1 = rw e1 at hidx in
+            let i0 : idx ≡ 0 = omega h1 in
+            rw (e1, i0) refl
+        | inr (inr (inl e2)) ↦ rw e2 (holds_frame idx)
+        | inr (inr (inr (inl e3))) ↦ absurd (omega (rw e3 at hidx))
+        | inr (inr (inr (inr e4))) ↦ absurd (omega (rw (area_at_ge4 _ _ _ _ k e4) at hidx))
+      ];
+}
+  where
+    holds_frame : (idx : ℕ)
+        → element (area_at (areas_of (mk_entry choice) (passed (cswap_args [ 0 ] [ 1 ] choice) (cswap_left [ 0 ] [ 1 ] choice)) 0) 2) zero_mem idx
+          ≡ element (area_at (areas_of (mk_entry choice) (passed (cswap_args [ 0 ] [ 1 ] choice) (cswap_left [ 0 ] [ 1 ] choice)) 0) 2) zero_mem idx
+    holds_frame _ = refl
+
+-- On `choice = 0`, `leaky_code` takes the early exit branch: exactly 3 instructions.
+leaky_choice0_runs :
+    let e0 = mk_entry 0 in
+    let call0 = passed (cswap_args [ 0 ] [ 1 ] 0) (cswap_left [ 0 ] [ 1 ] 0) in
+    let areas0 = areas_of e0 call0 0 in
+    (t : Trace) × RunsWithLeakage leaky_code (rights_to areas0)
+      (λ _ _. Unit {0}) leaky_code (registers_at e0) e0.memory t 3
+leaky_choice0_runs =
+    (_, wl_performs _ _ refl (refl, refl, refl)
+          (wl_branches true refl (wl_returns tt)))
+
+-- On `choice = 1`, `leaky_code` falls through and runs the full 1-iteration loop: exactly 21 instructions.
+leaky_choice1_runs :
+    let e1 = mk_entry 1 in
+    let call1 = passed (cswap_args [ 0 ] [ 1 ] 1) (cswap_left [ 0 ] [ 1 ] 1) in
+    let areas1 = areas_of e1 call1 0 in
+    (t : Trace) × RunsWithLeakage leaky_code (rights_to areas1)
+      (λ _ _. Unit {0}) leaky_code (registers_at e1) e1.memory t 21
+leaky_choice1_runs =
+    let e1 = mk_entry 1 in
+    let call1 = passed (cswap_args [ 0 ] [ 1 ] 1) (cswap_left [ 0 ] [ 1 ] 1) in
+    let areas1 = areas_of e1 call1 0 in
+    let r = rights_to areas1 in
+    let rd_a : (k : ℕ) → k < 8 → r.Reads (0x10000 + k) = λ k hk. (0, (omega, omega)) in
+    let rd_b : (k : ℕ) → k < 8 → r.Reads (0x20000 + k) = λ k hk. (1, (omega, omega)) in
+    let wr_a : (k : ℕ) → k < 8 → r.Writes (0x10000 + k) = λ k hk. (0, (omega, omega), refl) in
+    let wr_b : (k : ℕ) → k < 8 → r.Writes (0x20000 + k) = λ k hk. (1, (omega, omega), refl) in
+    (_, wl_performs _ _ refl (refl, refl, refl)
+      (wl_branches false refl
+        (wl_performs _ _ refl (refl, refl, refl)
+          (wl_performs _ _ refl (refl, refl, refl)
+            (wl_performs _ _ refl (refl, refl, refl)
+              (wl_passes
+                (wl_performs _ _ refl (refl, refl, refl)
+                  (wl_branches false refl
+                    (wl_performs _ _ refl (rd_a, [], refl, (refl, refl, refl))
+                      (wl_performs _ _ refl (rd_b, [], refl, (refl, refl, refl))
+                        (wl_performs _ _ refl (refl, refl, refl)
+                          (wl_performs _ _ refl (refl, refl, refl)
+                            (wl_performs _ _ refl (refl, refl, refl)
+                              (wl_performs _ _ refl (refl, refl, refl)
+                                (wl_performs _ _ refl (refl, refl, refl)
+                                  (wl_performs _ _ refl (wr_a, [], refl, (refl, refl, refl))
+                                    (wl_performs _ _ refl (wr_b, [], refl, (refl, refl, refl))
+                                      (wl_performs _ _ refl (refl, refl, refl)
+                                        (wl_jumps
+                                          (wl_performs _ _ refl (refl, refl, refl)
+                                            (wl_branches true refl
+                                              (wl_returns tt))))))))))))))))))))))
+
+-- Refutation theorem: NO `(trace_fn, steps_fn)` can make `leaky_code` satisfy `HasCtSwapGuarantee`!
+pub leaky_cswap_not_ct :
+    (trace_fn : (a_base b_base len : ℕ) → Trace)
+    (steps_fn : (len : ℕ) → ℕ)
+    → HasCtSwapGuarantee leaky_code trace_fn steps_fn
+    → ⊥
+leaky_cswap_not_ct trace_fn steps_fn h =
+    let v0 : IsValid (array (unsigned size64) 1) [ 0 ] =
+          (refl, λ i hi. let e : i ≡ 0 = omega in rw e omega) in
+    let v1 : IsValid (array (unsigned size64) 1) [ 1 ] =
+          (refl, λ i hi. let e : i ≡ 0 = omega in rw e omega) in
+    let r0 = h [ 0 ] [ 1 ] 0 refl (inl refl) (mk_entry 0) v0 v1 (mk_is_entry 0 omega) in
+    let r1 = h [ 0 ] [ 1 ] 1 refl (inr refl) (mk_entry 1) v0 v1 (mk_is_entry 1 omega) in
+    let s0 : steps_fn 1 ≡ 3 = (wl_deterministic r0 leaky_choice0_runs.1).1 in
+    let s1 : steps_fn 1 ≡ 21 = (wl_deterministic r1 leaky_choice1_runs.1).1 in
+    let bad : 3 ≡ 21 = sym s0 ∙ s1 in
+    omega bad

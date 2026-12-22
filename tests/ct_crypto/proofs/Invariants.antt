@@ -1,0 +1,51 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.ct_crypto.crate.given use chacha20_block-given, cswap_u64-given, main-given
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleGenerated.Prelude use
+    Bool, List, bit_and, bit_xor, cond, eqb, false, length, refl, true, ℕ, ◌≡◌
+from native.List use get_or
+
+abbrev pub cswap_u64 {𝓁} : cswap_u64-given {𝓁, _}
+cswap_u64 = record {
+  loop-i = λ now.
+    (now.i ≤ now.n)
+    × (now.n ≡ length now.a.old)
+    × (length now.a.old ≡ length now.b.old)
+    × (now.mask ≡ cond (eqb now.choice 1) (2 ^ 64 - 1) 0)
+    × ((j : ℕ) → j < now.i →
+        (get_or now.a.old j 0 ≡ cond (eqb now.choice 1) (get_or now.args.b.old j 0) (get_or now.args.a.old j 0))
+        × (get_or now.b.old j 0 ≡ cond (eqb now.choice 1) (get_or now.args.a.old j 0) (get_or now.args.b.old j 0)))
+    × ((j : ℕ) → now.i ≤ j → j < now.n →
+        (get_or now.a.old j 0 ≡ get_or now.args.a.old j 0)
+        × (get_or now.b.old j 0 ≡ get_or now.args.b.old j 0));
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub chacha20_block {𝓁} : chacha20_block-given {𝓁, _}
+chacha20_block = record {
+  loop-i = λ now.
+    (now.i ≤ 16)
+    × ((j : ℕ) → j < now.i → get_or now.w j 0 ≡ get_or now.args.state.now j 0);
+  loop-i-measure = λ now. 16 - now.i;
+  loop-r = λ now.
+    (now.r ≤ 10)
+    × (now.w ≡ Rattle.ct_crypto.specs.ChaCha20Block.double_rounds now.r now.args.state.now);
+  loop-r-measure = λ now. 10 - now.r;
+  loop-j = λ now.
+    (now.j ≤ 16)
+    × (now.w ≡ Rattle.ct_crypto.specs.ChaCha20Block.double_rounds 10 now.args.state.now)
+    × ((m : ℕ) → m < now.j →
+        get_or now.out.old m 0 ≡ Rattle.ct_crypto.specs.ChaCha20Block.add_states_at now.w now.args.state.now m);
+  loop-j-measure = λ now. 16 - now.j;
+}
+
+abbrev pub main {𝓁} : main-given {𝓁, _}
+main = record {
+  loop-k = λ now. now.k ≤ 16;
+  loop-k-measure = λ now. 16 - now.k;
+}

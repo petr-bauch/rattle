@@ -1,0 +1,352 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use List, Some, ThisTarget, [], ◌∷◌
+mod proofs ⦃this_target : ThisTarget⦄ where
+mod CSwap
+mod ChaCha20
+mod ChaCha20Block
+mod Negative
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+
+use Rattle.ct_crypto.crate.assembly as assembly
+use Rattle.ct_crypto.crate.needs as needs
+from Rattle.ct_crypto.specs.ChaCha20 use qr_step, rotl32
+from Rattle.ct_crypto.specs.ChaCha20Block use
+    add_states, add_states_at, chacha20_block_list, col_round, diag_round, double_round,
+    double_rounds, get16
+from Rattle.core.specs.Lemmas.Numbers.Bits use rotate_left_eq_rotl
+from Rattle.core.specs.Numbers.Bits use rotate_left
+from Prim.Native.Nat use bit_and, bit_xor, suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from native.Bits use
+    bit_and-sub-one, bit_and-zero, bit_xor-lt-two-pow, bit_xor-zero, bit_xor_cancel_left,
+    bit_xor_comm
+from native.Bool use eqb
+from native.List use
+    ext_get_or, get_elem?-eq-get_or, get_or, get_or-set-ne, get_or-set_same,
+    get_or_of_get_elem?_eq_some, length, lengths, set
+from std.Bool use cond
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub cswap_u64-asm-by_hand {𝓁} : assembly.cswap_u64 {𝓁}
+cswap_u64-asm-by_hand _ a b choice valid reqs =
+    CSwap.implements a.old b.old choice reqs.len reqs.bit valid.0 valid.1.0
+
+pub cswap_u64-claims-by_hand {𝓁} : assembly.cswap_u64-claims {𝓁}
+cswap_u64-claims-by_hand = CSwap.claims
+
+pub chacha20_qr-asm-by_hand {𝓁} : assembly.chacha20_qr {𝓁}
+chacha20_qr-asm-by_hand _ st valid _ =
+    ChaCha20.implements st.old valid.0
+
+pub chacha20_qr-claims-by_hand {𝓁} : assembly.chacha20_qr-claims {𝓁}
+chacha20_qr-claims-by_hand = ChaCha20.claims
+
+pub chacha20_block-asm-by_hand {𝓁} : assembly.chacha20_block {𝓁}
+chacha20_block-asm-by_hand _ st out valid _ =
+    ChaCha20Block.implements st.now out.old valid.0 valid.1.0
+
+pub chacha20_block-claims-by_hand {𝓁} : assembly.chacha20_block-claims {𝓁}
+chacha20_block-claims-by_hand = ChaCha20Block.claims
+
+bit_and_all_ones_64 : (x : ℕ) → x < 2 ^ 64 → bit_and x (2 ^ 64 - 1) ≡ x
+bit_and_all_ones_64 x h = bit_and-sub-one x (2 ^ 64) omega refl ∙ omega
+
+pub cswap_u64-loop-i-preserved {𝓁} : needs.cswap_u64-loop-i-preserved-goal {𝓁}
+cswap_u64-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    let ai_eq : get_or known.loop-i.a known.loop-i.i 0 ≡ known.element-a.value =
+      grind (get_elem?-eq-get_or {A = ℕ}, known.element-a.is) in
+    let bi_eq : get_or known.loop-i.b known.loop-i.i 0 ≡ known.element-b.value =
+      grind (get_elem?-eq-get_or {A = ℕ}, known.element-b.is) in
+    let old_pair = inv.5 known.loop-i.i omega omega in
+    let ai_bound = known.ranges-ai.ai in
+    let bi_bound = known.ranges-bi.bi in
+    let xd_lt : bit_xor known.element-b.value known.element-a.value < 2 ^ 64 =
+      bit_xor-lt-two-pow 64 _ _ bi_bound ai_bound in
+    let swap_pair :
+        (bit_xor known.element-a.value known.delta.result
+          ≡ cond (eqb known.args.choice 1) (get_or known.args.b.old known.loop-i.i 0)
+              (get_or known.args.a.old known.loop-i.i 0))
+        × (bit_xor known.element-b.value known.delta.result
+          ≡ cond (eqb known.args.choice 1) (get_or known.args.a.old known.loop-i.i 0)
+              (get_or known.args.b.old known.loop-i.i 0)) =
+      elim known.requires.bit [
+        | inl c0 ↦
+            let m0 : known.wrapping_sub-mask.result ≡ 0 = grind_qf in
+            let d0 : known.delta.result ≡ 0 =
+              rw (known.delta.is, m0) (bit_and-zero _) in
+            (rw (d0, bit_xor-zero _, ← ai_eq, old_pair.0) grind_qf,
+              rw (d0, bit_xor-zero _, ← bi_eq, old_pair.1) grind_qf)
+        | inr c1 ↦
+            let m1 : known.wrapping_sub-mask.result ≡ 2 ^ 64 - 1 = grind_qf in
+            let d1 : known.delta.result ≡ bit_xor known.element-b.value known.element-a.value =
+              rw (known.delta.is, m1) (bit_and_all_ones_64 _ xd_lt) in
+            (rw (d1, bit_xor_comm known.element-b.value known.element-a.value,
+                bit_xor_cancel_left _ _, ← bi_eq, old_pair.1) grind_qf,
+              rw (d1, bit_xor_cancel_left _ _, ← ai_eq, old_pair.0) grind_qf)
+      ] in
+    (omega, grind (lengths, inv.1), grind (lengths, inv.2), inv.3,
+      λ j hj. grind (get_or-set_same, get_or-set-ne, inv.4 j, swap_pair),
+      λ j h1 h2. grind (get_or-set-ne, inv.5 j))
+
+rotate_left_eq_rotl32 : (x k : ℕ) → x < 2 ^ 32 → 0 < k → k < 32
+    → rotate_left 32 x k ≡ rotl32 x k
+rotate_left_eq_rotl32 x k hx hk1 hk2 = rotate_left_eq_rotl 32 x k hx hk1 hk2
+
+pub chacha20_qr-returns {𝓁} : needs.chacha20_qr-returns-goal {𝓁}
+chacha20_qr-returns known =
+    let s0 : get_or known.args.state.old 0 0 ≡ known.element-state.value =
+      grind (get_elem?-eq-get_or {A = ℕ}, known.element-state.is) in
+    let s1 : get_or known.args.state.old 1 0 ≡ known.element-state-2.value =
+      grind (get_elem?-eq-get_or {A = ℕ}, known.element-state-2.is) in
+    let s2 : get_or known.args.state.old 2 0 ≡ known.element-state-3.value =
+      grind (get_elem?-eq-get_or {A = ℕ}, known.element-state-3.is) in
+    let s3 : get_or known.args.state.old 3 0 ≡ known.element-state-4.value =
+      grind (get_elem?-eq-get_or {A = ℕ}, known.element-state-4.is) in
+    let r1 = rotate_left_eq_rotl32 (bit_xor known.element-state-4.value known.wrapping_add-a.result) 16
+          (bit_xor-lt-two-pow 32 _ _ known.ranges-state-4.value known.wrapping_add-a.range) omega omega in
+    let r2 = rotate_left_eq_rotl32 (bit_xor known.element-state-2.value known.wrapping_add-c.result) 12
+          (bit_xor-lt-two-pow 32 _ _ known.ranges-state-2.value known.wrapping_add-c.range) omega omega in
+    let r3 = rotate_left_eq_rotl32 (bit_xor known.rotate_left-d.result known.wrapping_add-a-2.result) 8
+          (bit_xor-lt-two-pow 32 _ _ known.rotate_left-d.range known.wrapping_add-a-2.range) omega omega in
+    let r4 = rotate_left_eq_rotl32 (bit_xor known.rotate_left-b.result known.wrapping_add-c-2.result) 7
+          (bit_xor-lt-two-pow 32 _ _ known.rotate_left-b.range known.wrapping_add-c-2.range) omega omega in
+    let w1 : known.wrapping_add-a.result ≡ (known.element-state.value + known.element-state-2.value) % 2 ^ 32 =
+      known.wrapping_add-a.ensures.value in
+    let w2 : known.wrapping_add-c.result ≡ (known.element-state-3.value + known.rotate_left-d.result) % 2 ^ 32 =
+      known.wrapping_add-c.ensures.value in
+    let w3 : known.wrapping_add-a-2.result ≡ (known.wrapping_add-a.result + known.rotate_left-b.result) % 2 ^ 32 =
+      known.wrapping_add-a-2.ensures.value in
+    let w4 : known.wrapping_add-c-2.result ≡ (known.wrapping_add-c.result + known.rotate_left-d-2.result) % 2 ^ 32 =
+      known.wrapping_add-c-2.ensures.value in
+    let rd1 : known.rotate_left-d.result ≡ rotl32 (bit_xor known.element-state-4.value known.wrapping_add-a.result) 16 =
+      known.rotate_left-d.ensures.value ∙ r1 in
+    let rb1 : known.rotate_left-b.result ≡ rotl32 (bit_xor known.element-state-2.value known.wrapping_add-c.result) 12 =
+      known.rotate_left-b.ensures.value ∙ r2 in
+    let rd2 : known.rotate_left-d-2.result ≡ rotl32 (bit_xor known.rotate_left-d.result known.wrapping_add-a-2.result) 8 =
+      known.rotate_left-d-2.ensures.value ∙ r3 in
+    let rb2 : known.rotate_left-b-2.result ≡ rotl32 (bit_xor known.rotate_left-b.result known.wrapping_add-c-2.result) 7 =
+      known.rotate_left-b-2.ensures.value ∙ r4 in
+    rw known.end-state (ext_get_or 0 _ _
+      (grind (lengths, known.ranges.state-length))
+      (λ i hi. grind (get_or-set_same, get_or-set-ne, lengths, known.ranges.state-length,
+        s0, s1, s2, s3, w1, w2, w3, w4, rd1, rb1, rd2, rb2)))
+
+-- ## Reference body proofs for `chacha20_block`
+
+get_elem_to_or : {xs : List ℕ} {i v : ℕ} → native.List.get_elem? xs i ≡ Some v → get_or xs i 0 ≡ v
+get_elem_to_or {xs} {i} h = get_or_of_get_elem?_eq_some xs 0 {n = i} h
+
+pub set_list16_col : (xs : List ℕ) (v0 v1 v2 v3 v4 v5 v6 v7 v8 v9 v10 v11 v12 v13 v14 v15 : ℕ)
+    → length xs ≡ 16
+    → set (set (set (set (set (set (set (set (set (set (set (set (set (set (set (set
+        xs 0 v0) 4 v4) 8 v8) 12 v12) 1 v1) 5 v5) 9 v9) 13 v13)
+        2 v2) 6 v6) 10 v10) 14 v14) 3 v3) 7 v7) 11 v11) 15 v15
+      ≡ [ v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15 ]
+set_list16_col xs v0 v1 v2 v3 v4 v5 v6 v7 v8 v9 v10 v11 v12 v13 v14 v15 hlen =
+    let l16 : length _ ≡ 16 = grind (lengths, hlen) in
+    ext_get_or 0 _ _ l16 (λ i hi.
+      let c4 : (i < 4) ⊎ ((4 ≤ i × i < 8) ⊎ ((8 ≤ i × i < 12) ⊎ (12 ≤ i × i < 16))) = omega (l16) in
+      elim c4 [
+        | inl h0 ↦ let s : (i ≡ 0) ⊎ ((i ≡ 1) ⊎ ((i ≡ 2) ⊎ (i ≡ 3))) = omega h0 in elim s [ inl e ↦ rw e (grind (get_or-set_same, get_or-set-ne, lengths, hlen)) | inr (inl e) ↦ rw e (grind (get_or-set_same, get_or-set-ne, lengths, hlen)) | inr (inr (inl e)) ↦ rw e (grind (get_or-set_same, get_or-set-ne, lengths, hlen)) | inr (inr (inr e)) ↦ rw e (grind (get_or-set_same, get_or-set-ne, lengths, hlen)) ]
+        | inr (inl h1) ↦ let s : (i ≡ 4) ⊎ ((i ≡ 5) ⊎ ((i ≡ 6) ⊎ (i ≡ 7))) = omega h1 in elim s [ inl e ↦ rw e (grind (get_or-set_same, get_or-set-ne, lengths, hlen)) | inr (inl e) ↦ rw e (grind (get_or-set_same, get_or-set-ne, lengths, hlen)) | inr (inr (inl e)) ↦ rw e (grind (get_or-set_same, get_or-set-ne, lengths, hlen)) | inr (inr (inr e)) ↦ rw e (grind (get_or-set_same, get_or-set-ne, lengths, hlen)) ]
+        | inr (inr (inl h2)) ↦ let s : (i ≡ 8) ⊎ ((i ≡ 9) ⊎ ((i ≡ 10) ⊎ (i ≡ 11))) = omega h2 in elim s [ inl e ↦ rw e (grind (get_or-set_same, get_or-set-ne, lengths, hlen)) | inr (inl e) ↦ rw e (grind (get_or-set_same, get_or-set-ne, lengths, hlen)) | inr (inr (inl e)) ↦ rw e (grind (get_or-set_same, get_or-set-ne, lengths, hlen)) | inr (inr (inr e)) ↦ rw e (grind (get_or-set_same, get_or-set-ne, lengths, hlen)) ]
+        | inr (inr (inr h3)) ↦ let s : (i ≡ 12) ⊎ ((i ≡ 13) ⊎ ((i ≡ 14) ⊎ (i ≡ 15))) = omega h3 in elim s [ inl e ↦ rw e (grind (get_or-set_same, get_or-set-ne, lengths, hlen)) | inr (inl e) ↦ rw e (grind (get_or-set_same, get_or-set-ne, lengths, hlen)) | inr (inr (inl e)) ↦ rw e (grind (get_or-set_same, get_or-set-ne, lengths, hlen)) | inr (inr (inr e)) ↦ rw e (grind (get_or-set_same, get_or-set-ne, lengths, hlen)) ]
+      ])
+
+set_list16_diag : (xs : List ℕ) (v0 v1 v2 v3 v4 v5 v6 v7 v8 v9 v10 v11 v12 v13 v14 v15 : ℕ)
+    → length xs ≡ 16
+    → set (set (set (set (set (set (set (set (set (set (set (set (set (set (set (set
+        xs 0 v0) 5 v5) 10 v10) 15 v15) 1 v1) 6 v6) 11 v11) 12 v12)
+        2 v2) 7 v7) 8 v8) 13 v13) 3 v3) 4 v4) 9 v9) 14 v14
+      ≡ [ v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15 ]
+set_list16_diag xs v0 v1 v2 v3 v4 v5 v6 v7 v8 v9 v10 v11 v12 v13 v14 v15 hlen =
+    let l16 : length _ ≡ 16 = grind (lengths, hlen) in
+    ext_get_or 0 _ _ l16 (λ i hi.
+      let c4 : (i < 4) ⊎ ((4 ≤ i × i < 8) ⊎ ((8 ≤ i × i < 12) ⊎ (12 ≤ i × i < 16))) = omega (l16) in
+      elim c4 [
+        | inl h0 ↦ let s : (i ≡ 0) ⊎ ((i ≡ 1) ⊎ ((i ≡ 2) ⊎ (i ≡ 3))) = omega h0 in elim s [ inl e ↦ rw e (grind (get_or-set_same, get_or-set-ne, lengths, hlen)) | inr (inl e) ↦ rw e (grind (get_or-set_same, get_or-set-ne, lengths, hlen)) | inr (inr (inl e)) ↦ rw e (grind (get_or-set_same, get_or-set-ne, lengths, hlen)) | inr (inr (inr e)) ↦ rw e (grind (get_or-set_same, get_or-set-ne, lengths, hlen)) ]
+        | inr (inl h1) ↦ let s : (i ≡ 4) ⊎ ((i ≡ 5) ⊎ ((i ≡ 6) ⊎ (i ≡ 7))) = omega h1 in elim s [ inl e ↦ rw e (grind (get_or-set_same, get_or-set-ne, lengths, hlen)) | inr (inl e) ↦ rw e (grind (get_or-set_same, get_or-set-ne, lengths, hlen)) | inr (inr (inl e)) ↦ rw e (grind (get_or-set_same, get_or-set-ne, lengths, hlen)) | inr (inr (inr e)) ↦ rw e (grind (get_or-set_same, get_or-set-ne, lengths, hlen)) ]
+        | inr (inr (inl h2)) ↦ let s : (i ≡ 8) ⊎ ((i ≡ 9) ⊎ ((i ≡ 10) ⊎ (i ≡ 11))) = omega h2 in elim s [ inl e ↦ rw e (grind (get_or-set_same, get_or-set-ne, lengths, hlen)) | inr (inl e) ↦ rw e (grind (get_or-set_same, get_or-set-ne, lengths, hlen)) | inr (inr (inl e)) ↦ rw e (grind (get_or-set_same, get_or-set-ne, lengths, hlen)) | inr (inr (inr e)) ↦ rw e (grind (get_or-set_same, get_or-set-ne, lengths, hlen)) ]
+        | inr (inr (inr h3)) ↦ let s : (i ≡ 12) ⊎ ((i ≡ 13) ⊎ ((i ≡ 14) ⊎ (i ≡ 15))) = omega h3 in elim s [ inl e ↦ rw e (grind (get_or-set_same, get_or-set-ne, lengths, hlen)) | inr (inl e) ↦ rw e (grind (get_or-set_same, get_or-set-ne, lengths, hlen)) | inr (inr (inl e)) ↦ rw e (grind (get_or-set_same, get_or-set-ne, lengths, hlen)) | inr (inr (inr e)) ↦ rw e (grind (get_or-set_same, get_or-set-ne, lengths, hlen)) ]
+      ])
+
+pub chacha20_block-loop-i-preserved {𝓁} : needs.chacha20_block-loop-i-preserved-goal {𝓁}
+chacha20_block-loop-i-preserved known =
+    let es : get_or known.args.state.now known.loop-i.i 0 ≡ known.element-state.value =
+      grind (get_elem?-eq-get_or {A = ℕ}, known.element-state.is) in
+    (omega, λ j hj. grind (get_or-set_same, get_or-set-ne, known.loop-i.invariant.1 j, es, known.ranges-loop-i.w-length))
+
+pub chacha20_block-loop-r-init {𝓁} : needs.chacha20_block-loop-r-init-goal {𝓁}
+chacha20_block-loop-r-init known =
+    (omega, ext_get_or 0 known.loop-i.w known.args.state.now
+      (known.ranges-loop-i.w-length ∙ sym known.ranges.state-length)
+      (λ j hj. known.loop-i.invariant.1 j (omega (known.ranges-loop-i.w-length))))
+
+qr_unpack : (a b c d o0 o1 o2 o3 : ℕ) (new : List ℕ)
+    → new ≡ Rattle.ct_crypto.specs.ChaCha20.qr_list [ a, b, c, d ]
+    → native.List.get_elem? new 0 ≡ Some o0
+    → native.List.get_elem? new 1 ≡ Some o1
+    → native.List.get_elem? new 2 ≡ Some o2
+    → native.List.get_elem? new 3 ≡ Some o3
+    → let q = qr_step a b c d in
+      (o0 ≡ q.0) × (o1 ≡ q.1) × (o2 ≡ q.2) × (o3 ≡ q.3)
+qr_unpack a b c d o0 o1 o2 o3 new eq h0 h1 h2 h3 =
+    (sym (get_elem_to_or {xs = new} {i = 0} h0) ∙ ap (λ l. get_or l 0 0) eq,
+     sym (get_elem_to_or {xs = new} {i = 1} h1) ∙ ap (λ l. get_or l 1 0) eq,
+     sym (get_elem_to_or {xs = new} {i = 2} h2) ∙ ap (λ l. get_or l 2 0) eq,
+     sym (get_elem_to_or {xs = new} {i = 3} h3) ∙ ap (λ l. get_or l 3 0) eq)
+
+read_ne : {xs : List ℕ} {i v : ℕ} → native.List.get_elem? xs i ≡ Some v
+    → (target : List ℕ) → (get_or xs i 0 ≡ get_or target i 0) → v ≡ get_or target i 0
+read_ne {xs} {i} h _ eq = sym (get_elem_to_or {xs = xs} {i = i} h) ∙ eq
+
+pub chacha20_block-loop-r-preserved {𝓁} : needs.chacha20_block-loop-r-preserved-goal {𝓁}
+chacha20_block-loop-r-preserved known =
+    let w = known.loop-r.w in
+    let hw : length w ≡ 16 = known.ranges-loop-r.w-length in
+    let e0  : get16 w 0  ≡ known.element-w.value   = sym (read_ne known.element-w.is w refl) in
+    let e4  : get16 w 4  ≡ known.element-w-2.value = sym (read_ne known.element-w-2.is w refl) in
+    let e8  : get16 w 8  ≡ known.element-w-3.value = sym (read_ne known.element-w-3.is w refl) in
+    let e12 : get16 w 12 ≡ known.element-w-4.value = sym (read_ne known.element-w-4.is w refl) in
+    let p0 = qr_unpack _ _ _ _ _ _ _ _ _ known.chacha20_qr.ensures.value
+          known.element-q.is known.element-q-2.is known.element-q-3.is known.element-q-4.is in
+    let q0_eq : qr_step known.element-w.value known.element-w-2.value known.element-w-3.value known.element-w-4.value
+        ≡ qr_step (get16 w 0) (get16 w 4) (get16 w 8) (get16 w 12) =
+      rw (← e0, ← e4, ← e8, ← e12) refl in
+    let e1  : known.element-w-8.value ≡ get16 w 1 = read_ne known.element-w-8.is w (grind only (get_or-set-ne, lengths, hw)) in
+    let e5  : known.element-w-9.value ≡ get16 w 5 = read_ne known.element-w-9.is w (grind only (get_or-set-ne, lengths, hw)) in
+    let e9  : known.element-w-10.value ≡ get16 w 9 = read_ne known.element-w-10.is w (grind only (get_or-set-ne, lengths, hw)) in
+    let e13 : known.element-w-11.value ≡ get16 w 13 = read_ne known.element-w-11.is w (grind only (get_or-set-ne, lengths, hw)) in
+    let p1 = qr_unpack _ _ _ _ _ _ _ _ _ known.chacha20_qr-2.ensures.value
+          known.element-q-5.is known.element-q-6.is known.element-q-7.is known.element-q-8.is in
+    let q1_eq : qr_step known.element-w-8.value known.element-w-9.value known.element-w-10.value known.element-w-11.value
+        ≡ qr_step (get16 w 1) (get16 w 5) (get16 w 9) (get16 w 13) =
+      rw (e1, e5, e9, e13) refl in
+    let e2  : known.element-w-15.value ≡ get16 w 2 = read_ne known.element-w-15.is w (grind only (get_or-set-ne, lengths, hw)) in
+    let e6  : known.element-w-16.value ≡ get16 w 6 = read_ne known.element-w-16.is w (grind only (get_or-set-ne, lengths, hw)) in
+    let e10 : known.element-w-17.value ≡ get16 w 10 = read_ne known.element-w-17.is w (grind only (get_or-set-ne, lengths, hw)) in
+    let e14 : known.element-w-18.value ≡ get16 w 14 = read_ne known.element-w-18.is w (grind only (get_or-set-ne, lengths, hw)) in
+    let p2 = qr_unpack _ _ _ _ _ _ _ _ _ known.chacha20_qr-3.ensures.value
+          known.element-q-9.is known.element-q-10.is known.element-q-11.is known.element-q-12.is in
+    let q2_eq : qr_step known.element-w-15.value known.element-w-16.value known.element-w-17.value known.element-w-18.value
+        ≡ qr_step (get16 w 2) (get16 w 6) (get16 w 10) (get16 w 14) =
+      rw (e2, e6, e10, e14) refl in
+    let e3  : known.element-w-22.value ≡ get16 w 3 = read_ne known.element-w-22.is w (grind only (get_or-set-ne, lengths, hw)) in
+    let e7  : known.element-w-23.value ≡ get16 w 7 = read_ne known.element-w-23.is w (grind only (get_or-set-ne, lengths, hw)) in
+    let e11 : known.element-w-24.value ≡ get16 w 11 = read_ne known.element-w-24.is w (grind only (get_or-set-ne, lengths, hw)) in
+    let e15 : known.element-w-25.value ≡ get16 w 15 = read_ne known.element-w-25.is w (grind only (get_or-set-ne, lengths, hw)) in
+    let p3 = qr_unpack _ _ _ _ _ _ _ _ _ known.chacha20_qr-4.ensures.value
+          known.element-q-13.is known.element-q-14.is known.element-q-15.is known.element-q-16.is in
+    let q3_eq : qr_step known.element-w-22.value known.element-w-23.value known.element-w-24.value known.element-w-25.value
+        ≡ qr_step (get16 w 3) (get16 w 7) (get16 w 11) (get16 w 15) =
+      rw (e3, e7, e11, e15) refl in
+    let col_eq :
+        set (set (set (set (set (set (set (set (set (set (set (set (set (set (set (set
+          w 0 known.element-q.value) 4 known.element-q-2.value) 8 known.element-q-3.value) 12 known.element-q-4.value)
+          1 known.element-q-5.value) 5 known.element-q-6.value) 9 known.element-q-7.value) 13 known.element-q-8.value)
+          2 known.element-q-9.value) 6 known.element-q-10.value) 10 known.element-q-11.value) 14 known.element-q-12.value)
+          3 known.element-q-13.value) 7 known.element-q-14.value) 11 known.element-q-15.value) 15 known.element-q-16.value
+        ≡ col_round w =
+      set_list16_col w _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hw
+      ∙ rw (p0.0 ∙ ap (λ (q : ℕ × ℕ × ℕ × ℕ). q.0) q0_eq, p0.1 ∙ ap (λ (q : ℕ × ℕ × ℕ × ℕ). q.1) q0_eq,
+            p0.2 ∙ ap (λ (q : ℕ × ℕ × ℕ × ℕ). q.2) q0_eq, p0.3 ∙ ap (λ (q : ℕ × ℕ × ℕ × ℕ). q.3) q0_eq,
+            p1.0 ∙ ap (λ (q : ℕ × ℕ × ℕ × ℕ). q.0) q1_eq, p1.1 ∙ ap (λ (q : ℕ × ℕ × ℕ × ℕ). q.1) q1_eq,
+            p1.2 ∙ ap (λ (q : ℕ × ℕ × ℕ × ℕ). q.2) q1_eq, p1.3 ∙ ap (λ (q : ℕ × ℕ × ℕ × ℕ). q.3) q1_eq,
+            p2.0 ∙ ap (λ (q : ℕ × ℕ × ℕ × ℕ). q.0) q2_eq, p2.1 ∙ ap (λ (q : ℕ × ℕ × ℕ × ℕ). q.1) q2_eq,
+            p2.2 ∙ ap (λ (q : ℕ × ℕ × ℕ × ℕ). q.2) q2_eq, p2.3 ∙ ap (λ (q : ℕ × ℕ × ℕ × ℕ). q.3) q2_eq,
+            p3.0 ∙ ap (λ (q : ℕ × ℕ × ℕ × ℕ). q.0) q3_eq, p3.1 ∙ ap (λ (q : ℕ × ℕ × ℕ × ℕ). q.1) q3_eq,
+            p3.2 ∙ ap (λ (q : ℕ × ℕ × ℕ × ℕ). q.2) q3_eq, p3.3 ∙ ap (λ (q : ℕ × ℕ × ℕ × ℕ). q.3) q3_eq) refl in
+    let mid = col_round w in
+    let c16 = set (set (set (set (set (set (set (set (set (set (set (set (set (set (set (set
+          w 0 known.element-q.value) 4 known.element-q-2.value) 8 known.element-q-3.value) 12 known.element-q-4.value)
+          1 known.element-q-5.value) 5 known.element-q-6.value) 9 known.element-q-7.value) 13 known.element-q-8.value)
+          2 known.element-q-9.value) 6 known.element-q-10.value) 10 known.element-q-11.value) 14 known.element-q-12.value)
+          3 known.element-q-13.value) 7 known.element-q-14.value) 11 known.element-q-15.value) 15 known.element-q-16.value in
+    let d0  = read_ne known.element-w-29.is c16 refl ∙ ap (λ l. get_or l 0 0) col_eq in
+    let d5  = read_ne known.element-w-30.is c16 refl ∙ ap (λ l. get_or l 5 0) col_eq in
+    let d10 = read_ne known.element-w-31.is c16 refl ∙ ap (λ l. get_or l 10 0) col_eq in
+    let d15 = read_ne known.element-w-32.is c16 refl ∙ ap (λ l. get_or l 15 0) col_eq in
+    let p4 = qr_unpack _ _ _ _ _ _ _ _ _ known.chacha20_qr-5.ensures.value
+          known.element-q-17.is known.element-q-18.is known.element-q-19.is known.element-q-20.is in
+    let q4_eq : qr_step known.element-w-29.value known.element-w-30.value known.element-w-31.value known.element-w-32.value
+        ≡ qr_step (get16 mid 0) (get16 mid 5) (get16 mid 10) (get16 mid 15) =
+      rw (d0, d5, d10, d15) refl in
+    let d1  = read_ne known.element-w-36.is c16 (grind only (get_or-set-ne, lengths, hw)) ∙ ap (λ l. get_or l 1 0) col_eq in
+    let d6  = read_ne known.element-w-37.is c16 (grind only (get_or-set-ne, lengths, hw)) ∙ ap (λ l. get_or l 6 0) col_eq in
+    let d11 = read_ne known.element-w-38.is c16 (grind only (get_or-set-ne, lengths, hw)) ∙ ap (λ l. get_or l 11 0) col_eq in
+    let d12 = read_ne known.element-w-39.is c16 (grind only (get_or-set-ne, lengths, hw)) ∙ ap (λ l. get_or l 12 0) col_eq in
+    let p5 = qr_unpack _ _ _ _ _ _ _ _ _ known.chacha20_qr-6.ensures.value
+          known.element-q-21.is known.element-q-22.is known.element-q-23.is known.element-q-24.is in
+    let q5_eq : qr_step known.element-w-36.value known.element-w-37.value known.element-w-38.value known.element-w-39.value
+        ≡ qr_step (get16 mid 1) (get16 mid 6) (get16 mid 11) (get16 mid 12) =
+      rw (d1, d6, d11, d12) refl in
+    let d2  = read_ne known.element-w-43.is c16 (grind only (get_or-set-ne, lengths, hw)) ∙ ap (λ l. get_or l 2 0) col_eq in
+    let d7  = read_ne known.element-w-44.is c16 (grind only (get_or-set-ne, lengths, hw)) ∙ ap (λ l. get_or l 7 0) col_eq in
+    let d8  = read_ne known.element-w-45.is c16 (grind only (get_or-set-ne, lengths, hw)) ∙ ap (λ l. get_or l 8 0) col_eq in
+    let d13 = read_ne known.element-w-46.is c16 (grind only (get_or-set-ne, lengths, hw)) ∙ ap (λ l. get_or l 13 0) col_eq in
+    let p6 = qr_unpack _ _ _ _ _ _ _ _ _ known.chacha20_qr-7.ensures.value
+          known.element-q-25.is known.element-q-26.is known.element-q-27.is known.element-q-28.is in
+    let q6_eq : qr_step known.element-w-43.value known.element-w-44.value known.element-w-45.value known.element-w-46.value
+        ≡ qr_step (get16 mid 2) (get16 mid 7) (get16 mid 8) (get16 mid 13) =
+      rw (d2, d7, d8, d13) refl in
+    let d3  = read_ne known.element-w-50.is c16 (grind only (get_or-set-ne, lengths, hw)) ∙ ap (λ l. get_or l 3 0) col_eq in
+    let d4  = read_ne known.element-w-51.is c16 (grind only (get_or-set-ne, lengths, hw)) ∙ ap (λ l. get_or l 4 0) col_eq in
+    let d9  = read_ne known.element-w-52.is c16 (grind only (get_or-set-ne, lengths, hw)) ∙ ap (λ l. get_or l 9 0) col_eq in
+    let d14 = read_ne known.element-w-53.is c16 (grind only (get_or-set-ne, lengths, hw)) ∙ ap (λ l. get_or l 14 0) col_eq in
+    let p7 = qr_unpack _ _ _ _ _ _ _ _ _ known.chacha20_qr-8.ensures.value
+          known.element-q-29.is known.element-q-30.is known.element-q-31.is known.element-q-32.is in
+    let q7_eq : qr_step known.element-w-50.value known.element-w-51.value known.element-w-52.value known.element-w-53.value
+        ≡ qr_step (get16 mid 3) (get16 mid 4) (get16 mid 9) (get16 mid 14) =
+      rw (d3, d4, d9, d14) refl in
+    let diag_eq : _ ≡ diag_round mid =
+      ap (λ l. set (set (set (set (set (set (set (set (set (set (set (set (set (set (set (set
+          l 0 known.element-q-17.value) 5 known.element-q-18.value) 10 known.element-q-19.value) 15 known.element-q-20.value)
+          1 known.element-q-21.value) 6 known.element-q-22.value) 11 known.element-q-23.value) 12 known.element-q-24.value)
+          2 known.element-q-25.value) 7 known.element-q-26.value) 8 known.element-q-27.value) 13 known.element-q-28.value)
+          3 known.element-q-29.value) 4 known.element-q-30.value) 9 known.element-q-31.value) 14 known.element-q-32.value) col_eq
+      ∙ set_list16_diag mid _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ refl
+      ∙ rw (p4.0 ∙ ap (λ (q : ℕ × ℕ × ℕ × ℕ). q.0) q4_eq, p4.1 ∙ ap (λ (q : ℕ × ℕ × ℕ × ℕ). q.1) q4_eq,
+            p4.2 ∙ ap (λ (q : ℕ × ℕ × ℕ × ℕ). q.2) q4_eq, p4.3 ∙ ap (λ (q : ℕ × ℕ × ℕ × ℕ). q.3) q4_eq,
+            p5.0 ∙ ap (λ (q : ℕ × ℕ × ℕ × ℕ). q.0) q5_eq, p5.1 ∙ ap (λ (q : ℕ × ℕ × ℕ × ℕ). q.1) q5_eq,
+            p5.2 ∙ ap (λ (q : ℕ × ℕ × ℕ × ℕ). q.2) q5_eq, p5.3 ∙ ap (λ (q : ℕ × ℕ × ℕ × ℕ). q.3) q5_eq,
+            p6.0 ∙ ap (λ (q : ℕ × ℕ × ℕ × ℕ). q.0) q6_eq, p6.1 ∙ ap (λ (q : ℕ × ℕ × ℕ × ℕ). q.1) q6_eq,
+            p6.2 ∙ ap (λ (q : ℕ × ℕ × ℕ × ℕ). q.2) q6_eq, p6.3 ∙ ap (λ (q : ℕ × ℕ × ℕ × ℕ). q.3) q6_eq,
+            p7.0 ∙ ap (λ (q : ℕ × ℕ × ℕ × ℕ). q.0) q7_eq, p7.1 ∙ ap (λ (q : ℕ × ℕ × ℕ × ℕ). q.1) q7_eq,
+            p7.2 ∙ ap (λ (q : ℕ × ℕ × ℕ × ℕ). q.2) q7_eq, p7.3 ∙ ap (λ (q : ℕ × ℕ × ℕ × ℕ). q.3) q7_eq) refl in
+    let r_eq : suc known.loop-r.r ≡ known.r.result = omega known.r.is in
+    (omega,
+      diag_eq
+      ∙ ap double_round known.loop-r.invariant.1
+      ∙ ap (λ n. double_rounds n known.args.state.now) r_eq)
+
+pub chacha20_block-loop-j-preserved {𝓁} : needs.chacha20_block-loop-j-preserved-goal {𝓁}
+chacha20_block-loop-j-preserved known =
+    let ew : get_or known.loop-r.w known.loop-j.j 0 ≡ known.element-w.value =
+      grind (get_elem?-eq-get_or {A = ℕ}, known.element-w.is) in
+    let es : get_or known.args.state.now known.loop-j.j 0 ≡ known.element-state.value =
+      grind (get_elem?-eq-get_or {A = ℕ}, known.element-state.is) in
+    (omega, known.loop-j.invariant.1,
+      λ m hm.
+        let wa : known.wrapping_add-out.result ≡ add_states_at known.loop-r.w known.args.state.now known.loop-j.j =
+          known.wrapping_add-out.ensures.value ∙ rw (ew, es) refl in
+        grind (get_or-set_same, get_or-set-ne, known.loop-j.invariant.2 m, wa, known.ranges-loop-j.out-length))
+
+pub chacha20_block-returns {𝓁} : needs.chacha20_block-returns-goal {𝓁}
+chacha20_block-returns known =
+    rw known.end-out (ext_get_or 0 known.loop-j.out (chacha20_block_list known.args.state.now)
+      (known.ranges-loop-j.out-length)
+      (λ m hm.
+        let h1 = known.loop-j.invariant.2 m (omega (known.ranges-loop-j.out-length)) in
+        let h2 : add_states_at known.loop-r.w known.args.state.now m ≡ get16 (chacha20_block_list known.args.state.now) m =
+          rw known.loop-j.invariant.1 (
+            let c4 : (m < 4) ⊎ ((4 ≤ m × m < 8) ⊎ ((8 ≤ m × m < 12) ⊎ (12 ≤ m × m < 16))) = omega (known.ranges-loop-j.out-length) in
+            elim c4 [
+              | inl h0 ↦ let s : (m ≡ 0) ⊎ ((m ≡ 1) ⊎ ((m ≡ 2) ⊎ (m ≡ 3))) = omega h0 in elim s [ inl e ↦ rw e refl | inr (inl e) ↦ rw e refl | inr (inr (inl e)) ↦ rw e refl | inr (inr (inr e)) ↦ rw e refl ]
+              | inr (inl h1) ↦ let s : (m ≡ 4) ⊎ ((m ≡ 5) ⊎ ((m ≡ 6) ⊎ (m ≡ 7))) = omega h1 in elim s [ inl e ↦ rw e refl | inr (inl e) ↦ rw e refl | inr (inr (inl e)) ↦ rw e refl | inr (inr (inr e)) ↦ rw e refl ]
+              | inr (inr (inl h2)) ↦ let s : (m ≡ 8) ⊎ ((m ≡ 9) ⊎ ((m ≡ 10) ⊎ (m ≡ 11))) = omega h2 in elim s [ inl e ↦ rw e refl | inr (inl e) ↦ rw e refl | inr (inr (inl e)) ↦ rw e refl | inr (inr (inr e)) ↦ rw e refl ]
+              | inr (inr (inr h3)) ↦ let s : (m ≡ 12) ⊎ ((m ≡ 13) ⊎ ((m ≡ 14) ⊎ (m ≡ 15))) = omega h3 in elim s [ inl e ↦ rw e refl | inr (inl e) ↦ rw e refl | inr (inr (inl e)) ↦ rw e refl | inr (inr (inr e)) ↦ rw e refl ]
+            ]) in
+        h1 ∙ h2))

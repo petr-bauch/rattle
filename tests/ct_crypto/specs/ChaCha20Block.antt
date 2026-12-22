@@ -1,0 +1,248 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Full ChaCha20 block function (RFC 8439 §2.3) in 128-bit AVX2 assembly.
+-- Processes 4 quarter-rounds in parallel across 4 × u32 lanes of xmm0..xmm3
+-- (scratch xmm4, loop counter rax, zero stack usage, zero callee-saved regs).
+-- Proves constant 516-instruction execution and secret-independent trace
+-- depending only on the two base pointers (rdi, rsi).
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
+from RattleAssembly.Body use
+    Argument, Body, IsValid, array, passed, shared, unique, unsigned
+from RattleAssembly.Calls use
+    Entry, IsEntry, IsExit, area_at, areas_of, element, registers_at, rights_to
+from RattleAssembly.Machine use Instruction, perform
+from RattleAssembly.Notation use
+    above_or_equal, at, cmp, imm, inc, jcc, jmp, label, mov, rax, rdi, ret, rsi, size32
+from RattleAssembly.Operands use left, right
+from RattleAssembly.Operations use scalar, vector
+use RattleAssembly.Scalar as S
+use RattleAssembly.Vector as V
+from Rattle.ct_crypto.specs.ChaCha20 use add32, qr_step
+from RattleAssembly.ConstantTime use
+    RunsWithLeakage, Trace, ev_branch, ev_jump, ev_load, ev_op, ev_ret, ev_store
+from native.List use get_or
+from std.Bool use false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use none
+from std.Path use ◌≡◌
+
+-- ## RFC 8439 §2.3 specification
+
+abbrev pub get16 : List ℕ → ℕ → ℕ
+get16 st i = get_or st i 0
+
+-- One column round: 4 parallel quarter-rounds on (0,4,8,12), (1,5,9,13), (2,6,10,14), (3,7,11,15).
+abbrev pub col_round : List ℕ → List ℕ
+col_round st =
+    let (a0, b0, c0, d0) = qr_step (get16 st 0) (get16 st 4) (get16 st 8) (get16 st 12) in
+    let (a1, b1, c1, d1) = qr_step (get16 st 1) (get16 st 5) (get16 st 9) (get16 st 13) in
+    let (a2, b2, c2, d2) = qr_step (get16 st 2) (get16 st 6) (get16 st 10) (get16 st 14) in
+    let (a3, b3, c3, d3) = qr_step (get16 st 3) (get16 st 7) (get16 st 11) (get16 st 15) in
+    [ a0, a1, a2, a3, b0, b1, b2, b3, c0, c1, c2, c3, d0, d1, d2, d3 ]
+
+-- One diagonal round: 4 parallel quarter-rounds on (0,5,10,15), (1,6,11,12), (2,7,8,13), (3,4,9,14).
+abbrev pub diag_round : List ℕ → List ℕ
+diag_round st =
+    let (a0, b1, c2, d3) = qr_step (get16 st 0) (get16 st 5) (get16 st 10) (get16 st 15) in
+    let (a1, b2, c3, d0) = qr_step (get16 st 1) (get16 st 6) (get16 st 11) (get16 st 12) in
+    let (a2, b3, c0, d1) = qr_step (get16 st 2) (get16 st 7) (get16 st 8) (get16 st 13) in
+    let (a3, b0, c1, d2) = qr_step (get16 st 3) (get16 st 4) (get16 st 9) (get16 st 14) in
+    [ a0, a1, a2, a3, b0, b1, b2, b3, c0, c1, c2, c3, d0, d1, d2, d3 ]
+
+abbrev pub double_round : List ℕ → List ℕ
+double_round st = diag_round (col_round st)
+
+abbrev pub double_rounds : ℕ → List ℕ → List ℕ
+double_rounds zero st = st
+double_rounds (suc n) st = double_round (double_rounds n st)
+
+abbrev pub add_states_at : (x y : List ℕ) (i : ℕ) → ℕ
+add_states_at x y i = add32 (get16 x i) (get16 y i)
+
+abbrev pub add_states : (x y : List ℕ) → List ℕ
+add_states x y =
+    [ add_states_at x y 0,  add_states_at x y 1,  add_states_at x y 2,  add_states_at x y 3
+    , add_states_at x y 4,  add_states_at x y 5,  add_states_at x y 6,  add_states_at x y 7
+    , add_states_at x y 8,  add_states_at x y 9,  add_states_at x y 10, add_states_at x y 11
+    , add_states_at x y 12, add_states_at x y 13, add_states_at x y 14, add_states_at x y 15
+    ]
+
+abbrev pub chacha20_block_list : List ℕ → List ℕ
+chacha20_block_list st = add_states (double_rounds 10 st) st
+
+abbrev pub IsChaChaBlock : (init out : List ℕ) → Type 0
+IsChaChaBlock init out = out ≡ chacha20_block_list init
+
+-- ## Assembly helpers (128-bit AVX2 VEX encodings)
+
+abbrev pub loop_head : ℕ
+loop_head = 0
+
+abbrev pub done_lbl : ℕ
+done_lbl = 1
+
+abbrev pub vload : ℕ → RattleAssembly.State.Register → ℕ → V.Vector
+vload dst base off = V.copy V.bits128 dst (V.vaddress (at base off))
+
+abbrev pub vstore : RattleAssembly.State.Register → ℕ → ℕ → V.Vector
+vstore base off src = V.put_all V.bits128 (at base off) src
+
+abbrev pub vadd : ℕ → ℕ → ℕ → V.Vector
+vadd dst a b = V.integers V.sum size32 V.bits128 dst a (V.vreg b)
+
+abbrev pub vadd_mem : ℕ → ℕ → RattleAssembly.State.Register → ℕ → V.Vector
+vadd_mem dst a base off = V.integers V.sum size32 V.bits128 dst a (V.vaddress (at base off))
+
+abbrev pub vxor : ℕ → ℕ → ℕ → V.Vector
+vxor dst a b = V.integers V.differing_bits size32 V.bits128 dst a (V.vreg b)
+
+abbrev pub vor : ℕ → ℕ → ℕ → V.Vector
+vor dst a b = V.integers V.any_bits size32 V.bits128 dst a (V.vreg b)
+
+abbrev pub vshl : ℕ → ℕ → ℕ → V.Vector
+vshl dst src k = V.shift_lanes left size32 V.bits128 dst src k
+
+abbrev pub vshr : ℕ → ℕ → ℕ → V.Vector
+vshr dst src k = V.shift_lanes right size32 V.bits128 dst src k
+
+abbrev pub vshuf : ℕ → ℕ → ℕ → V.Vector
+vshuf dst src order = V.shuffle V.bits128 dst src order
+
+-- 20 instructions: 4 parallel quarter-rounds across rows xmm0..xmm3 (scratch xmm4).
+abbrev pub round_ops : List V.Vector
+round_ops =
+    [ vadd 0 0 1, vxor 3 3 0, vshl 4 3 16, vshr 3 3 16, vor 3 4 3
+    , vadd 2 2 3, vxor 1 1 2, vshl 4 1 12, vshr 1 1 20, vor 1 4 1
+    , vadd 0 0 1, vxor 3 3 0, vshl 4 3 8,  vshr 3 3 24, vor 3 4 3
+    , vadd 2 2 3, vxor 1 1 2, vshl 4 1 7,  vshr 1 1 25, vor 1 4 1
+    ]
+
+abbrev pub shift_ops : List V.Vector
+shift_ops = [ vshuf 1 1 0x39, vshuf 2 2 0x4e, vshuf 3 3 0x93 ]
+
+abbrev pub unshift_ops : List V.Vector
+unshift_ops = [ vshuf 1 1 0x93, vshuf 2 2 0x4e, vshuf 3 3 0x39 ]
+
+abbrev pub vec_instrs : List V.Vector → List Instruction
+vec_instrs [] = []
+vec_instrs (op ∷ rest) = perform (vector op) ∷ vec_instrs rest
+
+abbrev pub vec_trace : List V.Vector → Trace
+vec_trace [] = []
+vec_trace (op ∷ rest) = ev_op (vector op) ∷ vec_trace rest
+
+-- ABI: `state: &[u32; 16]` in `rdi`, `out: &mut [u32; 16]` in `rsi`.
+-- 64 instructions total (no stack, no callee-saved registers).
+abbrev pub code : List Instruction
+code =
+    perform (vector (vload 0 rdi 0))
+    ∷ perform (vector (vload 1 rdi 16))
+    ∷ perform (vector (vload 2 rdi 32))
+    ∷ perform (vector (vload 3 rdi 48))
+    ∷ mov rax (imm 0)
+    ∷ label loop_head
+    ∷ cmp rax (imm 10)
+    ∷ jcc above_or_equal done_lbl
+    ∷ vec_instrs round_ops
+    ++ vec_instrs shift_ops
+    ++ vec_instrs round_ops
+    ++ vec_instrs unshift_ops
+    ++ (inc rax
+        ∷ jmp loop_head
+        ∷ label done_lbl
+        ∷ perform (vector (vadd_mem 0 0 rdi 0))
+        ∷ perform (vector (vadd_mem 1 1 rdi 16))
+        ∷ perform (vector (vadd_mem 2 2 rdi 32))
+        ∷ perform (vector (vadd_mem 3 3 rdi 48))
+        ∷ perform (vector (vstore rsi 0 0))
+        ∷ perform (vector (vstore rsi 16 1))
+        ∷ perform (vector (vstore rsi 32 2))
+        ∷ perform (vector (vstore rsi 48 3))
+        ∷ ret
+        ∷ [])
+
+-- ## Exact trace & instruction count (depends only on public base pointers `rdi`, `rsi`)
+
+abbrev pub prologue_trace : (st_base : ℕ) → Trace
+prologue_trace st_base =
+    [ ev_op (vector (vload 0 rdi 0)),  ev_load st_base 16
+    , ev_op (vector (vload 1 rdi 16)), ev_load (st_base + 16) 16
+    , ev_op (vector (vload 2 rdi 32)), ev_load (st_base + 32) 16
+    , ev_op (vector (vload 3 rdi 48)), ev_load (st_base + 48) 16
+    , ev_op (scalar (S.move (RattleAssembly.State.size64) rax (imm 0)))
+    ]
+
+abbrev pub iter_trace : Trace
+iter_trace =
+    ev_op (scalar (S.binary S.compare RattleAssembly.Operands.width64 rax (imm 10)))
+    ∷ ev_branch false done_lbl
+    ∷ vec_trace round_ops
+    ++ vec_trace shift_ops
+    ++ vec_trace round_ops
+    ++ vec_trace unshift_ops
+    ++ [ ev_op (scalar (S.unary S.increment RattleAssembly.Operands.width64 rax))
+       , ev_jump loop_head
+       ]
+
+abbrev pub repeat_trace : ℕ → Trace → Trace
+repeat_trace zero _ = []
+repeat_trace (suc n) body = body ++ repeat_trace n body
+
+abbrev pub epilogue_trace : (st_base out_base : ℕ) → Trace
+epilogue_trace st_base out_base =
+    [ ev_op (scalar (S.binary S.compare RattleAssembly.Operands.width64 rax (imm 10)))
+    , ev_branch true done_lbl
+    , ev_op (vector (vadd_mem 0 0 rdi 0)),  ev_load st_base 16
+    , ev_op (vector (vadd_mem 1 1 rdi 16)), ev_load (st_base + 16) 16
+    , ev_op (vector (vadd_mem 2 2 rdi 32)), ev_load (st_base + 32) 16
+    , ev_op (vector (vadd_mem 3 3 rdi 48)), ev_load (st_base + 48) 16
+    , ev_op (vector (vstore rsi 0 0)),  ev_store out_base 16
+    , ev_op (vector (vstore rsi 16 1)), ev_store (out_base + 16) 16
+    , ev_op (vector (vstore rsi 32 2)), ev_store (out_base + 32) 16
+    , ev_op (vector (vstore rsi 48 3)), ev_store (out_base + 48) 16
+    , ev_ret
+    ]
+
+abbrev pub expected_trace : (st_base out_base : ℕ) → Trace
+expected_trace st_base out_base =
+    prologue_trace st_base ++ repeat_trace 10 iter_trace ++ epilogue_trace st_base out_base
+
+-- 5 prologue + 10 * 50 loop + 2 exit + 8 feedforward + 1 ret = 516
+abbrev pub expected_steps : ℕ
+expected_steps = 516
+
+abbrev pub chacha_block_args : (st out : List ℕ) → List Argument
+chacha_block_args st out =
+    [ shared (array (unsigned size32) 16) st
+    , unique (array (unsigned size32) 16) out
+    ]
+
+abbrev pub HasCtChaChaBlockGuarantee :
+    (target_code : List Instruction)
+    → (trace_fn : (st_base out_base : ℕ) → Trace)
+    → (steps_val : ℕ)
+    → Type 0
+HasCtChaChaBlockGuarantee target_code trace_fn steps_val =
+    (st out : List ℕ) (entry : Entry)
+    → let args = chacha_block_args st out in
+      let call = passed args (chacha20_block_list st, tt) in
+      let areas = areas_of entry call 0 in
+      IsValid (array (unsigned size32) 16) st
+      → IsValid (array (unsigned size32) 16) out
+      → IsEntry entry call
+      → RunsWithLeakage target_code (rights_to areas)
+          (λ s m. IsExit entry call none s λ k. element (area_at areas k) m)
+          target_code (registers_at entry) entry.memory
+          (trace_fn (entry.general rdi) (entry.general rsi))
+          steps_val
+
+pub record ChaChaBlockClaims : Type 0 where
+  pub holds : HasCtChaChaBlockGuarantee code expected_trace expected_steps
+
+abbrev pub chacha_block_claims : Type 0
+chacha_block_claims = ChaChaBlockClaims
+
+abbrev pub body : Body
+body = record { code = code; Claims = ChaChaBlockClaims }

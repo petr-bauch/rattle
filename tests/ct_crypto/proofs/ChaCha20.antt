@@ -1,0 +1,442 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Combined proof for `chacha20_qr` (RFC 8439 §2.1):
+--   1. Syntactic straight-line check (`is_straight_line code ≡ true`).
+--   2. Constant-time leakage trace + exact step count (21) under `RunsWithLeakage`.
+--   3. Functional correctness (`Implements`) derived directly via `wl_sound`.
+
+from Prim.Native.Nat use bit_xor, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleAssembly.Body use Argument, Implements, IsValid, array, passed, unsigned
+from RattleAssembly.Calls use
+    Entry, IsEntry, IsExit, Passed, area_at, areas_of, element, found_in, registers_at, rights_to
+from Rattle.core.specs.Lemmas.Numbers.Bits use ror_eq_rotl, rotl_spec_lt
+from RattleAssembly.ConstantTime use RunsWithLeakage, Trace, ev_load, ev_store
+from RattleAssembly.Proofs.ConstantTime use WlBlock, wl_begin, wl_sound
+from RattleAssembly.Proofs.Running use Contents, Job, areas_in, job, stored, stored-one-at, stored-other, with_area, within
+from RattleAssembly.State use Registers, Size, bytes, r10, r11, r8, r9, rdi, size32
+from Rattle.ct_crypto.specs.ChaCha20 use
+    add32, body, chacha_args, chacha_claims, code, expected_steps, expected_trace, qr_list,
+    qr_step, rotl32
+from native.Bits use bit_xor-lt-two-pow
+from native.List use get_or, length
+from native.Nat use add-mul, add_comm, mod-mod, mul_assoc, pow-add
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Bool use false
+from std.Option use none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+stored32_at : (v : ℕ) (f : ℕ → ℕ) (i : ℕ) → v < 2 ^ 32 → stored size32 i 1 v f i ≡ v
+stored32_at v f i hv = stored-one-at size32 i v f hv
+
+stored32_other : (v : ℕ) (f : ℕ → ℕ) (i j : ℕ) → j ≢ i → stored size32 i 1 v f j ≡ f j
+stored32_other v f i j hne = stored-other size32 i 1 v f j (omega hne)
+
+wa0_other : (v : ℕ) (c : Contents) (i j : ℕ) → j ≢ i → with_area 0 (stored size32 i 1 v (c 0)) c 0 j ≡ c 0 j
+wa0_other v c i j hne = stored32_other v (c 0) i j hne
+
+wa0_at : (v : ℕ) (c : Contents) (i : ℕ) → v < 2 ^ 32 → with_area 0 (stored size32 i 1 v (c 0)) c 0 i ≡ v
+wa0_at v c i hv = stored32_at v (c 0) i hv
+
+-- Key arithmetic identity: rotating a 32-bit word right by (32 - k) equals rotating left by k.
+pub ror_eq_rotl32 : (x k : ℕ) → x < 2 ^ 32 → 0 < k → k < 32
+    → x / 2 ^ (32 - k) + x % 2 ^ (32 - k) * 2 ^ (32 - (32 - k)) ≡ rotl32 x k
+ror_eq_rotl32 x k hx hk1 hk2 = ror_eq_rotl 32 x k hx hk1 hk2
+
+rotl32_lt : (x k : ℕ) → x < 2 ^ 32 → 0 < k → k < 32 → rotl32 x k < 2 ^ 32
+rotl32_lt x k hx hk1 hk2 = rotl_spec_lt 32 x k hx hk1 hk2
+
+add32_lt : (x y : ℕ) → add32 x y < 2 ^ 32
+add32_lt _ _ = omega
+
+chacha_alu_eq : (a b c d : ℕ) → a < 2 ^ 32 → b < 2 ^ 32 → c < 2 ^ 32 → d < 2 ^ 32
+    → let a0 = a % 2 ^ 32 in
+      let b0 = b % 2 ^ 32 in
+      let c0 = c % 2 ^ 32 in
+      let d0 = d % 2 ^ 32 in
+      let a1 = (a0 + b0) % 2 ^ 32 in
+      let xd1 = bit_xor d0 (a1 % 2 ^ 32) % 2 ^ 32 in
+      let d1 = xd1 / 2 ^ 16 + xd1 % 2 ^ 16 * 2 ^ 16 in
+      let c1 = (c0 + d1 % 2 ^ 32) % 2 ^ 32 in
+      let xb1 = bit_xor b0 (c1 % 2 ^ 32) % 2 ^ 32 in
+      let b1 = xb1 / 2 ^ 20 + xb1 % 2 ^ 20 * 2 ^ 12 in
+      let a2 = (a1 % 2 ^ 32 + b1 % 2 ^ 32) % 2 ^ 32 in
+      let xd2 = bit_xor (d1 % 2 ^ 32) (a2 % 2 ^ 32) % 2 ^ 32 in
+      let d2 = xd2 / 2 ^ 24 + xd2 % 2 ^ 24 * 2 ^ 8 in
+      let c2 = (c1 % 2 ^ 32 + d2 % 2 ^ 32) % 2 ^ 32 in
+      let xb2 = bit_xor (b1 % 2 ^ 32) (c2 % 2 ^ 32) % 2 ^ 32 in
+      let b2 = xb2 / 2 ^ 25 + xb2 % 2 ^ 25 * 2 ^ 7 in
+      (a2 % 2 ^ 32, b2 % 2 ^ 32, c2 % 2 ^ 32, d2 % 2 ^ 32) ≡ qr_step a b c d
+chacha_alu_eq a b c d ha hb hc hd =
+    let ea0 : a % 2 ^ 32 ≡ a = omega in
+    let eb0 : b % 2 ^ 32 ≡ b = omega in
+    let ec0 : c % 2 ^ 32 ≡ c = omega in
+    let ed0 : d % 2 ^ 32 ≡ d = omega in
+    let s_a1 = add32 a b in
+    let hs_a1 : s_a1 < 2 ^ 32 = add32_lt a b in
+    let s_xd1 = bit_xor d s_a1 in
+    let hs_xd1 : s_xd1 < 2 ^ 32 = bit_xor-lt-two-pow 32 d s_a1 hd hs_a1 in
+    let mx1 : s_xd1 % 2 ^ 32 ≡ s_xd1 = omega in
+    let s_d1 = rotl32 s_xd1 16 in
+    let hs_d1 : s_d1 < 2 ^ 32 = rotl32_lt s_xd1 16 hs_xd1 omega omega in
+    let rd1 : s_xd1 / 2 ^ 16 + s_xd1 % 2 ^ 16 * 2 ^ 16 ≡ s_d1 =
+      ror_eq_rotl32 s_xd1 16 hs_xd1 omega omega in
+    let s_c1 = add32 c s_d1 in
+    let hs_c1 : s_c1 < 2 ^ 32 = add32_lt c s_d1 in
+    let s_xb1 = bit_xor b s_c1 in
+    let hs_xb1 : s_xb1 < 2 ^ 32 = bit_xor-lt-two-pow 32 b s_c1 hb hs_c1 in
+    let mxb1 : s_xb1 % 2 ^ 32 ≡ s_xb1 = omega in
+    let s_b1 = rotl32 s_xb1 12 in
+    let hs_b1 : s_b1 < 2 ^ 32 = rotl32_lt s_xb1 12 hs_xb1 omega omega in
+    let rb1 : s_xb1 / 2 ^ 20 + s_xb1 % 2 ^ 20 * 2 ^ 12 ≡ s_b1 =
+      ror_eq_rotl32 s_xb1 12 hs_xb1 omega omega in
+    let s_a2 = add32 s_a1 s_b1 in
+    let hs_a2 : s_a2 < 2 ^ 32 = add32_lt s_a1 s_b1 in
+    let s_xd2 = bit_xor s_d1 s_a2 in
+    let hs_xd2 : s_xd2 < 2 ^ 32 = bit_xor-lt-two-pow 32 s_d1 s_a2 hs_d1 hs_a2 in
+    let mx2 : s_xd2 % 2 ^ 32 ≡ s_xd2 = omega in
+    let s_d2 = rotl32 s_xd2 8 in
+    let hs_d2 : s_d2 < 2 ^ 32 = rotl32_lt s_xd2 8 hs_xd2 omega omega in
+    let rd2 : s_xd2 / 2 ^ 24 + s_xd2 % 2 ^ 24 * 2 ^ 8 ≡ s_d2 =
+      ror_eq_rotl32 s_xd2 8 hs_xd2 omega omega in
+    let s_c2 = add32 s_c1 s_d2 in
+    let hs_c2 : s_c2 < 2 ^ 32 = add32_lt s_c1 s_d2 in
+    let s_xb2 = bit_xor s_b1 s_c2 in
+    let hs_xb2 : s_xb2 < 2 ^ 32 = bit_xor-lt-two-pow 32 s_b1 s_c2 hs_b1 hs_c2 in
+    let mxb2 : s_xb2 % 2 ^ 32 ≡ s_xb2 = omega in
+    let s_b2 = rotl32 s_xb2 7 in
+    let hs_b2 : s_b2 < 2 ^ 32 = rotl32_lt s_xb2 7 hs_xb2 omega omega in
+    let rb2 : s_xb2 / 2 ^ 25 + s_xb2 % 2 ^ 25 * 2 ^ 7 ≡ s_b2 =
+      ror_eq_rotl32 s_xb2 7 hs_xb2 omega omega in
+    let m_a1 : s_a1 % 2 ^ 32 ≡ s_a1 = omega in
+    let m_d1 : s_d1 % 2 ^ 32 ≡ s_d1 = omega in
+    let m_c1 : s_c1 % 2 ^ 32 ≡ s_c1 = omega in
+    let m_b1 : s_b1 % 2 ^ 32 ≡ s_b1 = omega in
+    let m_a2 : s_a2 % 2 ^ 32 ≡ s_a2 = omega in
+    let m_d2 : s_d2 % 2 ^ 32 ≡ s_d2 = omega in
+    let m_c2 : s_c2 % 2 ^ 32 ≡ s_c2 = omega in
+    let m_b2 : s_b2 % 2 ^ 32 ≡ s_b2 = omega in
+    rw (ea0, eb0, ec0, ed0, m_a1, mx1, rd1, m_d1, m_c1, mxb1, rb1, m_b1, m_a2, mx2, rd2, m_d2, m_c2, mxb2, rb2, m_b2) refl
+
+wa0_four : (sz : Size) → sz ≡ size32
+    → (c : Contents) (v0 v1 v2 v3 : ℕ)
+    → v0 < 2 ^ 32 → v1 < 2 ^ 32 → v2 < 2 ^ 32 → v3 < 2 ^ 32
+    → (i : ℕ) → i < 4
+    → let cnt = bytes size32 / bytes sz in
+      let s0 = with_area 0 (stored sz 0 cnt v0 (c 0)) c in
+      let s1 = with_area 0 (stored sz 1 cnt v1 (s0 0)) s0 in
+      let s2 = with_area 0 (stored sz 2 cnt v2 (s1 0)) s1 in
+      let s3 = with_area 0 (stored sz 3 cnt v3 (s2 0)) s2 in
+      s3 0 i ≡ get_or [ v0, v1, v2, v3 ] i 0
+wa0_four sz esz c v0 v1 v2 v3 h0 h1 h2 h3 i hi =
+    subst (λ s.
+      let cnt = bytes size32 / bytes s in
+      let s0 = with_area 0 (stored s 0 cnt v0 (c 0)) c in
+      let s1 = with_area 0 (stored s 1 cnt v1 (s0 0)) s0 in
+      let s2 = with_area 0 (stored s 2 cnt v2 (s1 0)) s1 in
+      let s3 = with_area 0 (stored s 3 cnt v3 (s2 0)) s2 in
+      s3 0 i ≡ get_or [ v0, v1, v2, v3 ] i 0) (sym esz) (go_32)
+  where
+    go_32 :
+      let s0 = with_area 0 (stored size32 0 1 v0 (c 0)) c in
+      let s1 = with_area 0 (stored size32 1 1 v1 (s0 0)) s0 in
+      let s2 = with_area 0 (stored size32 2 1 v2 (s1 0)) s1 in
+      let s3 = with_area 0 (stored size32 3 1 v3 (s2 0)) s2 in
+      s3 0 i ≡ get_or [ v0, v1, v2, v3 ] i 0
+    go_32 =
+      let s0 = with_area 0 (stored size32 0 1 v0 (c 0)) c in
+      let s1 = with_area 0 (stored size32 1 1 v1 (s0 0)) s0 in
+      let s2 = with_area 0 (stored size32 2 1 v2 (s1 0)) s1 in
+      let cases : (i ≡ 0) ⊎ ((i ≡ 1) ⊎ ((i ≡ 2) ⊎ (i ≡ 3))) = omega in
+      elim cases [
+        | inl e0 ↦ rw e0 (wa0_other v3 s2 3 0 omega ∙ wa0_other v2 s1 2 0 omega ∙ wa0_other v1 s0 1 0 omega ∙ wa0_at v0 c 0 h0)
+        | inr (inl e1) ↦ rw e1 (wa0_other v3 s2 3 1 omega ∙ wa0_other v2 s1 2 1 omega ∙ wa0_at v1 s0 1 h1)
+        | inr (inr (inl e2)) ↦ rw e2 (wa0_other v3 s2 3 2 omega ∙ wa0_at v2 s1 2 h2)
+        | inr (inr (inr e3)) ↦ rw e3 (wa0_at v3 s2 3 h3)
+      ]
+
+mod _ (st : List ℕ) (st_valid : IsValid (array (unsigned size32) 4) st) where
+  abbrev args : List Argument
+  args = chacha_args st
+
+  abbrev call : List Passed
+  call = passed args (qr_list st, tt)
+
+  qr_valid : IsValid (array (unsigned size32) 4) (qr_list st)
+  qr_valid =
+      let a = get_or st 0 0 in
+      let b = get_or st 1 0 in
+      let c = get_or st 2 0 in
+      let d = get_or st 3 0 in
+      let ha : a < 2 ^ 32 = st_valid.1 0 omega in
+      let hb : b < 2 ^ 32 = st_valid.1 1 omega in
+      let hc : c < 2 ^ 32 = st_valid.1 2 omega in
+      let hd : d < 2 ^ 32 = st_valid.1 3 omega in
+      let a1 = add32 a b in
+      let ha1 : a1 < 2 ^ 32 = add32_lt a b in
+      let d1 = rotl32 (bit_xor d a1) 16 in
+      let hd1 : d1 < 2 ^ 32 = rotl32_lt _ 16 (bit_xor-lt-two-pow 32 d a1 hd ha1) omega omega in
+      let c1 = add32 c d1 in
+      let hc1 : c1 < 2 ^ 32 = add32_lt c d1 in
+      let b1 = rotl32 (bit_xor b c1) 12 in
+      let hb1 : b1 < 2 ^ 32 = rotl32_lt _ 12 (bit_xor-lt-two-pow 32 b c1 hb hc1) omega omega in
+      let a2 = add32 a1 b1 in
+      let ha2 : a2 < 2 ^ 32 = add32_lt a1 b1 in
+      let d2 = rotl32 (bit_xor d1 a2) 8 in
+      let hd2 : d2 < 2 ^ 32 = rotl32_lt _ 8 (bit_xor-lt-two-pow 32 d1 a2 hd1 ha2) omega omega in
+      let c2 = add32 c1 d2 in
+      let hc2 : c2 < 2 ^ 32 = add32_lt c1 d2 in
+      let b2 = rotl32 (bit_xor b1 c2) 7 in
+      let hb2 : b2 < 2 ^ 32 = rotl32_lt _ 7 (bit_xor-lt-two-pow 32 b1 c2 hb1 hc2) omega omega in
+      (refl, λ i hi. grind_qf)
+
+  chacha_stores : (entry : Entry) (s : Registers) (c : Contents)
+      → (area_at (areas_in (job code call none entry)) 0).size ≡ size32
+      → entry.general rdi + 16 < 2 ^ 64
+      → s.general rdi ≡ entry.general rdi
+      → s.general r8 % 2 ^ 32 ≡ (qr_step (get_or st 0 0) (get_or st 1 0) (get_or st 2 0) (get_or st 3 0)).0
+      → s.general r9 % 2 ^ 32 ≡ (qr_step (get_or st 0 0) (get_or st 1 0) (get_or st 2 0) (get_or st 3 0)).1
+      → s.general r10 % 2 ^ 32 ≡ (qr_step (get_or st 0 0) (get_or st 1 0) (get_or st 2 0) (get_or st 3 0)).2
+      → s.general r11 % 2 ^ 32 ≡ (qr_step (get_or st 0 0) (get_or st 1 0) (get_or st 2 0) (get_or st 3 0)).3
+      → RattleAssembly.Calls.saved s ≡ RattleAssembly.Calls.saved (registers_at entry)
+      → WlBlock (job code call none entry)
+          (RattleAssembly.Notation.store size32 (RattleAssembly.Notation.at rdi 0) r8
+            ∷ RattleAssembly.Notation.store size32 (RattleAssembly.Notation.at rdi 4) r9
+            ∷ RattleAssembly.Notation.store size32 (RattleAssembly.Notation.at rdi 8) r10
+            ∷ RattleAssembly.Notation.store size32 (RattleAssembly.Notation.at rdi 12) r11
+            ∷ RattleAssembly.Notation.ret
+            ∷ [])
+          s c
+          [ RattleAssembly.ConstantTime.ev_op (RattleAssembly.Operations.scalar (RattleAssembly.Scalar.put size32 (RattleAssembly.Notation.at rdi 0) r8))
+          , RattleAssembly.ConstantTime.ev_store (entry.general rdi) 4
+          , RattleAssembly.ConstantTime.ev_op (RattleAssembly.Operations.scalar (RattleAssembly.Scalar.put size32 (RattleAssembly.Notation.at rdi 4) r9))
+          , RattleAssembly.ConstantTime.ev_store (entry.general rdi + 4) 4
+          , RattleAssembly.ConstantTime.ev_op (RattleAssembly.Operations.scalar (RattleAssembly.Scalar.put size32 (RattleAssembly.Notation.at rdi 8) r10))
+          , RattleAssembly.ConstantTime.ev_store (entry.general rdi + 8) 4
+          , RattleAssembly.ConstantTime.ev_op (RattleAssembly.Operations.scalar (RattleAssembly.Scalar.put size32 (RattleAssembly.Notation.at rdi 12) r11))
+          , RattleAssembly.ConstantTime.ev_store (entry.general rdi + 12) 4
+          , RattleAssembly.ConstantTime.ev_ret ]
+          5
+  chacha_stores entry s c sz_eq fit h_rdi h8 h9 h10 h11 h_saved =
+      let q = qr_step (get_or st 0 0) (get_or st 1 0) (get_or st 2 0) (get_or st 3 0) in
+      let hq0 : q.0 < 2 ^ 32 = qr_valid.1 0 omega in
+      let hq1 : q.1 < 2 ^ 32 = qr_valid.1 1 omega in
+      let hq2 : q.2 < 2 ^ 32 = qr_valid.1 2 omega in
+      let hq3 : q.3 < 2 ^ 32 = qr_valid.1 3 omega in
+      let a0 : (s.general rdi + 0 + 0) % 2 ^ 64 ≡ entry.general rdi = rw h_rdi omega in
+      let a1 : (s.general rdi + 0 + 4) % 2 ^ 64 ≡ entry.general rdi + 4 = rw h_rdi omega in
+      let a2 : (s.general rdi + 0 + 8) % 2 ^ 64 ≡ entry.general rdi + 8 = rw h_rdi omega in
+      let a3 : (s.general rdi + 0 + 12) % 2 ^ 64 ≡ entry.general rdi + 12 = rw h_rdi omega in
+      let es0 = ap (λ x. ev_store x 4 ∷ [ RattleAssembly.ConstantTime.ev_op (RattleAssembly.Operations.scalar (RattleAssembly.Scalar.put size32 (RattleAssembly.Notation.at rdi 4) r9))
+          , RattleAssembly.ConstantTime.ev_store (entry.general rdi + 4) 4
+          , RattleAssembly.ConstantTime.ev_op (RattleAssembly.Operations.scalar (RattleAssembly.Scalar.put size32 (RattleAssembly.Notation.at rdi 8) r10))
+          , RattleAssembly.ConstantTime.ev_store (entry.general rdi + 8) 4
+          , RattleAssembly.ConstantTime.ev_op (RattleAssembly.Operations.scalar (RattleAssembly.Scalar.put size32 (RattleAssembly.Notation.at rdi 12) r11))
+          , RattleAssembly.ConstantTime.ev_store (entry.general rdi + 12) 4
+          , RattleAssembly.ConstantTime.ev_ret ]) (sym a0) in
+      let es1 = ap (λ x. ev_store x 4 ∷ [ RattleAssembly.ConstantTime.ev_op (RattleAssembly.Operations.scalar (RattleAssembly.Scalar.put size32 (RattleAssembly.Notation.at rdi 8) r10))
+          , RattleAssembly.ConstantTime.ev_store (entry.general rdi + 8) 4
+          , RattleAssembly.ConstantTime.ev_op (RattleAssembly.Operations.scalar (RattleAssembly.Scalar.put size32 (RattleAssembly.Notation.at rdi 12) r11))
+          , RattleAssembly.ConstantTime.ev_store (entry.general rdi + 12) 4
+          , RattleAssembly.ConstantTime.ev_ret ]) (sym a1) in
+      let es2 = ap (λ x. ev_store x 4 ∷ [ RattleAssembly.ConstantTime.ev_op (RattleAssembly.Operations.scalar (RattleAssembly.Scalar.put size32 (RattleAssembly.Notation.at rdi 12) r11))
+          , RattleAssembly.ConstantTime.ev_store (entry.general rdi + 12) 4
+          , RattleAssembly.ConstantTime.ev_ret ]) (sym a2) in
+      let es3 = ap (λ x. ev_store x 4 ∷ [ RattleAssembly.ConstantTime.ev_ret ]) (sym a3) in
+      (refl, _, 4, refl, refl, within 0 0 omega (_, es0,
+        (refl, _, 3, refl, refl, within 0 1 omega (_, es1,
+          (refl, _, 2, refl, refl, within 0 2 omega (_, es2,
+            (refl, _, 1, refl, refl, within 0 3 omega (_, es3,
+              (refl, refl, (h_saved, tt, ((λ i hi.
+                let s0 = with_area 0 (stored (area_at (areas_in (job code call none entry)) 0).size 0 (bytes size32 / bytes (area_at (areas_in (job code call none entry)) 0).size) (s.general r8 % 2 ^ 32) (c 0)) c in
+                let s1 = with_area 0 (stored (area_at (areas_in (job code call none entry)) 0).size 1 (bytes size32 / bytes (area_at (areas_in (job code call none entry)) 0).size) (s.general r9 % 2 ^ 32) (s0 0)) s0 in
+                let s2 = with_area 0 (stored (area_at (areas_in (job code call none entry)) 0).size 2 (bytes size32 / bytes (area_at (areas_in (job code call none entry)) 0).size) (s.general r10 % 2 ^ 32) (s1 0)) s1 in
+                let s3 = with_area 0 (stored (area_at (areas_in (job code call none entry)) 0).size 3 (bytes size32 / bytes (area_at (areas_in (job code call none entry)) 0).size) (s.general r11 % 2 ^ 32) (s2 0)) s2 in
+                rw (h8, h9, h10, h11) (wa0_four _ sz_eq c q.0 q.1 q.2 q.3 hq0 hq1 hq2 hq3 i hi)), tt)))))))))))
+
+  chacha_alu : (entry : Entry) (s : Registers) (c : Contents)
+      → (area_at (areas_in (job code call none entry)) 0).size ≡ size32
+      → entry.general rdi + 16 < 2 ^ 64
+      → s.general rdi ≡ entry.general rdi
+      → s.general r8 ≡ get_or st 0 0
+      → s.general r9 ≡ get_or st 1 0
+      → s.general r10 ≡ get_or st 2 0
+      → s.general r11 ≡ get_or st 3 0
+      → RattleAssembly.Calls.saved s ≡ RattleAssembly.Calls.saved (registers_at entry)
+      → WlBlock (job code call none entry)
+          (RattleAssembly.Notation.narrow (RattleAssembly.Notation.add r8 (RattleAssembly.Notation.reg r9))
+            ∷ RattleAssembly.Notation.narrow (RattleAssembly.Notation.xor r11 (RattleAssembly.Notation.reg r8))
+            ∷ RattleAssembly.Notation.narrow (RattleAssembly.Notation.rorx r11 (RattleAssembly.Notation.reg r11) 16)
+            ∷ RattleAssembly.Notation.narrow (RattleAssembly.Notation.add r10 (RattleAssembly.Notation.reg r11))
+            ∷ RattleAssembly.Notation.narrow (RattleAssembly.Notation.xor r9 (RattleAssembly.Notation.reg r10))
+            ∷ RattleAssembly.Notation.narrow (RattleAssembly.Notation.rorx r9 (RattleAssembly.Notation.reg r9) 20)
+            ∷ RattleAssembly.Notation.narrow (RattleAssembly.Notation.add r8 (RattleAssembly.Notation.reg r9))
+            ∷ RattleAssembly.Notation.narrow (RattleAssembly.Notation.xor r11 (RattleAssembly.Notation.reg r8))
+            ∷ RattleAssembly.Notation.narrow (RattleAssembly.Notation.rorx r11 (RattleAssembly.Notation.reg r11) 24)
+            ∷ RattleAssembly.Notation.narrow (RattleAssembly.Notation.add r10 (RattleAssembly.Notation.reg r11))
+            ∷ RattleAssembly.Notation.narrow (RattleAssembly.Notation.xor r9 (RattleAssembly.Notation.reg r10))
+            ∷ RattleAssembly.Notation.narrow (RattleAssembly.Notation.rorx r9 (RattleAssembly.Notation.reg r9) 25)
+            ∷ RattleAssembly.Notation.store size32 (RattleAssembly.Notation.at rdi 0) r8
+            ∷ RattleAssembly.Notation.store size32 (RattleAssembly.Notation.at rdi 4) r9
+            ∷ RattleAssembly.Notation.store size32 (RattleAssembly.Notation.at rdi 8) r10
+            ∷ RattleAssembly.Notation.store size32 (RattleAssembly.Notation.at rdi 12) r11
+            ∷ RattleAssembly.Notation.ret
+            ∷ [])
+          s c
+          [ RattleAssembly.ConstantTime.ev_op (RattleAssembly.Operations.scalar (RattleAssembly.Scalar.binary RattleAssembly.Scalar.plus RattleAssembly.Operands.width32 r8 (RattleAssembly.Notation.reg r9)))
+          , RattleAssembly.ConstantTime.ev_op (RattleAssembly.Operations.scalar (RattleAssembly.Scalar.binary RattleAssembly.Scalar.xor_bits RattleAssembly.Operands.width32 r11 (RattleAssembly.Notation.reg r8)))
+          , RattleAssembly.ConstantTime.ev_op (RattleAssembly.Operations.scalar (RattleAssembly.Scalar.rotate_right RattleAssembly.Operands.width32 r11 (RattleAssembly.Notation.reg r11) 16))
+          , RattleAssembly.ConstantTime.ev_op (RattleAssembly.Operations.scalar (RattleAssembly.Scalar.binary RattleAssembly.Scalar.plus RattleAssembly.Operands.width32 r10 (RattleAssembly.Notation.reg r11)))
+          , RattleAssembly.ConstantTime.ev_op (RattleAssembly.Operations.scalar (RattleAssembly.Scalar.binary RattleAssembly.Scalar.xor_bits RattleAssembly.Operands.width32 r9 (RattleAssembly.Notation.reg r10)))
+          , RattleAssembly.ConstantTime.ev_op (RattleAssembly.Operations.scalar (RattleAssembly.Scalar.rotate_right RattleAssembly.Operands.width32 r9 (RattleAssembly.Notation.reg r9) 20))
+          , RattleAssembly.ConstantTime.ev_op (RattleAssembly.Operations.scalar (RattleAssembly.Scalar.binary RattleAssembly.Scalar.plus RattleAssembly.Operands.width32 r8 (RattleAssembly.Notation.reg r9)))
+          , RattleAssembly.ConstantTime.ev_op (RattleAssembly.Operations.scalar (RattleAssembly.Scalar.binary RattleAssembly.Scalar.xor_bits RattleAssembly.Operands.width32 r11 (RattleAssembly.Notation.reg r8)))
+          , RattleAssembly.ConstantTime.ev_op (RattleAssembly.Operations.scalar (RattleAssembly.Scalar.rotate_right RattleAssembly.Operands.width32 r11 (RattleAssembly.Notation.reg r11) 24))
+          , RattleAssembly.ConstantTime.ev_op (RattleAssembly.Operations.scalar (RattleAssembly.Scalar.binary RattleAssembly.Scalar.plus RattleAssembly.Operands.width32 r10 (RattleAssembly.Notation.reg r11)))
+          , RattleAssembly.ConstantTime.ev_op (RattleAssembly.Operations.scalar (RattleAssembly.Scalar.binary RattleAssembly.Scalar.xor_bits RattleAssembly.Operands.width32 r9 (RattleAssembly.Notation.reg r10)))
+          , RattleAssembly.ConstantTime.ev_op (RattleAssembly.Operations.scalar (RattleAssembly.Scalar.rotate_right RattleAssembly.Operands.width32 r9 (RattleAssembly.Notation.reg r9) 25))
+          , RattleAssembly.ConstantTime.ev_op (RattleAssembly.Operations.scalar (RattleAssembly.Scalar.put size32 (RattleAssembly.Notation.at rdi 0) r8))
+          , RattleAssembly.ConstantTime.ev_store (entry.general rdi) 4
+          , RattleAssembly.ConstantTime.ev_op (RattleAssembly.Operations.scalar (RattleAssembly.Scalar.put size32 (RattleAssembly.Notation.at rdi 4) r9))
+          , RattleAssembly.ConstantTime.ev_store (entry.general rdi + 4) 4
+          , RattleAssembly.ConstantTime.ev_op (RattleAssembly.Operations.scalar (RattleAssembly.Scalar.put size32 (RattleAssembly.Notation.at rdi 8) r10))
+          , RattleAssembly.ConstantTime.ev_store (entry.general rdi + 8) 4
+          , RattleAssembly.ConstantTime.ev_op (RattleAssembly.Operations.scalar (RattleAssembly.Scalar.put size32 (RattleAssembly.Notation.at rdi 12) r11))
+          , RattleAssembly.ConstantTime.ev_store (entry.general rdi + 12) 4
+          , RattleAssembly.ConstantTime.ev_ret ]
+          17
+  chacha_alu entry s c sz_eq fit h_rdi h8 h9 h10 h11 h_saved =
+      let alu = chacha_alu_eq (get_or st 0 0) (get_or st 1 0) (get_or st 2 0) (get_or st 3 0)
+            (st_valid.1 0 omega) (st_valid.1 1 omega) (st_valid.1 2 omega) (st_valid.1 3 omega) in
+      let a0 = s.general r8 % 2 ^ 32 in
+      let b0 = s.general r9 % 2 ^ 32 in
+      let c0 = s.general r10 % 2 ^ 32 in
+      let d0 = s.general r11 % 2 ^ 32 in
+      let a1 = (a0 + b0) % 2 ^ 32 in
+      let xd1 = bit_xor d0 (a1 % 2 ^ 32) % 2 ^ 32 in
+      let d1 = xd1 / 2 ^ 16 + xd1 % 2 ^ 16 * 2 ^ 16 in
+      let c1 = (c0 + d1 % 2 ^ 32) % 2 ^ 32 in
+      let xb1 = bit_xor b0 (c1 % 2 ^ 32) % 2 ^ 32 in
+      let b1 = xb1 / 2 ^ 20 + xb1 % 2 ^ 20 * 2 ^ 12 in
+      let a2 = (a1 % 2 ^ 32 + b1 % 2 ^ 32) % 2 ^ 32 in
+      let xd2 = bit_xor (d1 % 2 ^ 32) (a2 % 2 ^ 32) % 2 ^ 32 in
+      let d2 = xd2 / 2 ^ 24 + xd2 % 2 ^ 24 * 2 ^ 8 in
+      let c2 = (c1 % 2 ^ 32 + d2 % 2 ^ 32) % 2 ^ 32 in
+      let xb2 = bit_xor (b1 % 2 ^ 32) (c2 % 2 ^ 32) % 2 ^ 32 in
+      let b2 = xb2 / 2 ^ 25 + xb2 % 2 ^ 25 * 2 ^ 7 in
+      let sa0 = get_or st 0 0 in
+      let sb0 = get_or st 1 0 in
+      let sc0 = get_or st 2 0 in
+      let sd0 = get_or st 3 0 in
+      let sa1 = (sa0 % 2 ^ 32 + sb0 % 2 ^ 32) % 2 ^ 32 in
+      let sxd1 = bit_xor (sd0 % 2 ^ 32) (sa1 % 2 ^ 32) % 2 ^ 32 in
+      let sd1 = sxd1 / 2 ^ 16 + sxd1 % 2 ^ 16 * 2 ^ 16 in
+      let sc1 = (sc0 % 2 ^ 32 + sd1 % 2 ^ 32) % 2 ^ 32 in
+      let sxb1 = bit_xor (sb0 % 2 ^ 32) (sc1 % 2 ^ 32) % 2 ^ 32 in
+      let sb1 = sxb1 / 2 ^ 20 + sxb1 % 2 ^ 20 * 2 ^ 12 in
+      let sa2 = (sa1 % 2 ^ 32 + sb1 % 2 ^ 32) % 2 ^ 32 in
+      let sxd2 = bit_xor (sd1 % 2 ^ 32) (sa2 % 2 ^ 32) % 2 ^ 32 in
+      let sd2 = sxd2 / 2 ^ 24 + sxd2 % 2 ^ 24 * 2 ^ 8 in
+      let sc2 = (sc1 % 2 ^ 32 + sd2 % 2 ^ 32) % 2 ^ 32 in
+      let sxb2 = bit_xor (sb1 % 2 ^ 32) (sc2 % 2 ^ 32) % 2 ^ 32 in
+      let sb2 = sxb2 / 2 ^ 25 + sxb2 % 2 ^ 25 * 2 ^ 7 in
+      let ea1 : a1 ≡ sa1 = rw (h8, h9) refl in
+      let ed1 : d1 ≡ sd1 = rw (h8, h9, h11) refl in
+      let ec1 : c1 ≡ sc1 = rw (h8, h9, h10, h11) refl in
+      let eb1 : b1 ≡ sb1 = rw (h8, h9, h10, h11) refl in
+      let ea2 : a2 ≡ sa2 = rw (h8, h9, h10, h11) refl in
+      let ed2 : d2 ≡ sd2 = rw (h8, h9, h10, h11) refl in
+      let ec2 : c2 ≡ sc2 = rw (h8, h9, h10, h11) refl in
+      let eb2 : b2 ≡ sb2 = rw (h8, h9, h10, h11) refl in
+      let step_add : RattleAssembly.State.Register → RattleAssembly.State.Register → Registers → Registers =
+            λ to fr x.
+              let v = (x.general to % 2 ^ 32 + x.general fr % 2 ^ 32) % 2 ^ 32 in
+              RattleAssembly.State.set_flags
+                (RattleAssembly.Scalar.flags_of size32 v
+                  (some (native.Bool.leb (2 ^ 32) (x.general to % 2 ^ 32 + x.general fr % 2 ^ 32))))
+                (RattleAssembly.State.set_general to v x) in
+      let step_xor : RattleAssembly.State.Register → RattleAssembly.State.Register → Registers → Registers =
+            λ to fr x.
+              let v = bit_xor (x.general to % 2 ^ 32) (x.general fr % 2 ^ 32) in
+              RattleAssembly.State.set_flags
+                (RattleAssembly.Scalar.flags_of size32 v (some false))
+                (RattleAssembly.State.set_general to v x) in
+      let step_ror : RattleAssembly.State.Register → ℕ → Registers → Registers =
+            λ to cnt x.
+              let n = x.general to % 2 ^ 32 in
+              RattleAssembly.State.set_general to (n / 2 ^ cnt + n % 2 ^ cnt * 2 ^ (32 - cnt)) x in
+      let s_end =
+            step_ror r9 25 (step_xor r9 r10 (step_add r10 r11
+            (step_ror r11 24 (step_xor r11 r8 (step_add r8 r9
+            (step_ror r9 20 (step_xor r9 r10 (step_add r10 r11
+            (step_ror r11 16 (step_xor r11 r8 (step_add r8 r9 s))))))))))) in
+      (refl, _, 16, refl, refl,
+        (refl, _, 15, refl, refl,
+          (refl, _, 14, refl, refl,
+            (refl, _, 13, refl, refl,
+              (refl, _, 12, refl, refl,
+                (refl, _, 11, refl, refl,
+                  (refl, _, 10, refl, refl,
+                    (refl, _, 9, refl, refl,
+                      (refl, _, 8, refl, refl,
+                        (refl, _, 7, refl, refl,
+                          (refl, _, 6, refl, refl,
+                            (refl, _, 5, refl, refl,
+                              chacha_stores entry s_end c sz_eq fit h_rdi
+                                (ap (λ x. x % 2 ^ 32) ea2 ∙ ap (λ q. q.0) alu)
+                                (ap (λ x. x % 2 ^ 32) eb2 ∙ ap (λ q. q.1) alu)
+                                (ap (λ x. x % 2 ^ 32) ec2 ∙ ap (λ q. q.2) alu)
+                                (ap (λ x. x % 2 ^ 32) ed2 ∙ ap (λ q. q.3) alu)
+                                h_saved))))))))))))
+
+  pub runs_wl : (entry : Entry)
+      → IsEntry entry call
+      → let areas = areas_of entry call 0 in
+        RunsWithLeakage code (rights_to areas)
+          (λ s m. IsExit entry call none s λ k. element (area_at areas k) m)
+          code (registers_at entry) entry.memory
+          (expected_trace (entry.general rdi))
+          expected_steps
+  runs_wl entry known =
+      let passes = known.passes in
+      let sz_eq : (area_at (areas_in (job code call none entry)) 0).size ≡ size32 = refl in
+      let a0 : (entry.general rdi + 0 + 0) % 2 ^ 64 ≡ entry.general rdi = omega in
+      let a1 : (entry.general rdi + 0 + 4) % 2 ^ 64 ≡ entry.general rdi + 4 = omega in
+      let a2 : (entry.general rdi + 0 + 8) % 2 ^ 64 ≡ entry.general rdi + 8 = omega in
+      let a3 : (entry.general rdi + 0 + 12) % 2 ^ 64 ≡ entry.general rdi + 12 = omega in
+      let el0 = λ (rest : Trace). ap (λ x. ev_load x 4 ∷ rest) (sym a0) in
+      let el1 = λ (rest : Trace). ap (λ x. ev_load x 4 ∷ rest) (sym a1) in
+      let el2 = λ (rest : Trace). ap (λ x. ev_load x 4 ∷ rest) (sym a2) in
+      let el3 = λ (rest : Trace). ap (λ x. ev_load x 4 ∷ rest) (sym a3) in
+      let s_loaded : Registers =
+            RattleAssembly.State.set_general r11 (get_or st 3 0)
+            (RattleAssembly.State.set_general r10 (get_or st 2 0)
+            (RattleAssembly.State.set_general r9 (get_or st 1 0)
+            (RattleAssembly.State.set_general r8 (get_or st 0 0) (registers_at entry)))) in
+      wl_begin {result = none} known
+        (refl, _, 20, refl, refl, within 0 0 omega (_, el0 _,
+          (refl, _, 19, refl, refl, within 0 1 omega (_, el1 _,
+            (refl, _, 18, refl, refl, within 0 2 omega (_, el2 _,
+              (refl, _, 17, refl, refl, within 0 3 omega (_, el3 _,
+                chacha_alu entry s_loaded _ sz_eq omega refl refl refl refl refl refl))))))))
+
+  pub implements :
+      Implements body args none λ _ left. left.0 ≡ qr_list st
+  implements = record {
+    result = tt;
+    left = (qr_list st, tt);
+    is_valid = (tt, (qr_valid, tt));
+    is_allowed = refl;
+    is_only = λ _ others _ eq. (refl, λ i. (eq i, tt));
+    computes = record {
+      floats_fit = omega;
+      runs = λ entry known. wl_sound (runs_wl entry known);
+    };
+  }
+
+pub claims : chacha_claims
+claims = record {
+  is_straight = refl;
+  runs = λ st entry st_valid known. runs_wl st st_valid entry known;
+}
