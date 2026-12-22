@@ -1,0 +1,77 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+#![targets("x86_64-linux")]
+
+/// LeetCode 210: a topological order of the courses, or `None` when
+/// the prerequisites contain a cycle.
+///
+/// Kahn's algorithm: repeatedly take a remaining course with no
+/// prerequisite among the remaining courses (a `source`), append it
+/// to the order and remove it. When no source remains but courses
+/// are left, every remaining course has a remaining prerequisite,
+/// so no topological order exists.
+#[total]
+pub fn topo_order(graph: &[Vec<usize>]) -> Option<Vec<usize>>
+    requires edges { specs.edges_ok graph.now }
+    ensures ok {
+        (o : _) → result ≡ Some o → specs.topo_valid graph.now o
+    }
+    ensures none {
+        result ≡ None → ((o : _) × specs.topo_valid graph.now o) → ⊥
+    }
+{
+    let n = graph.len();
+    let mut remaining: Vec<usize> = Vec::new();
+    let mut i = 0;
+    'init: while i < n {
+        remaining.push(i);
+        i += 1;
+    }
+    let mut order: Vec<usize> = Vec::new();
+    'main: while !remaining.is_empty() {
+        let mut src = 0;
+        let mut found = false;
+        let mut j = 0;
+        'scan: while j < remaining.len() {
+            let v = remaining[j];
+            let mut has_pred = false;
+            let mut u2 = 0;
+            'pred: while u2 < remaining.len() {
+                let u = remaining[u2];
+                let mut hit = false;
+                let mut e = 0;
+                'edges: while e < graph[u].len() {
+                    if graph[u][e] == v {
+                        hit = true;
+                    }
+                    e += 1;
+                }
+                if hit {
+                    has_pred = true;
+                }
+                u2 += 1;
+            }
+            if !found && !has_pred {
+                src = v;
+                found = true;
+            }
+            j += 1;
+        }
+        if !found {
+            return None;
+        }
+        let mut next: Vec<usize> = Vec::new();
+        let mut t = 0;
+        'filter: while t < remaining.len() {
+            let w = remaining[t];
+            if w != src {
+                next.push(w);
+            }
+            t += 1;
+        }
+        remaining = next;
+        order.push(src);
+    }
+    Some(order)
+}

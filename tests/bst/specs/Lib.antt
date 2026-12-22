@@ -1,0 +1,101 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- LeetCode 121 specification: the best one-transaction profit over a
+-- price list, as a fold that carries the running minimum.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌&&◌, ◌%◌, ◌*◌, ◌*ℤ◌, ◌+◌,
+    ◌++◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+pub from Rattle.lemmas.specs use all_ge, sortedb
+
+-- LeetCode 98 + 230 specification: binary trees, their inorder
+-- traversal, and validity as sortedness of that traversal.
+
+pub data Tree : Type 0 where
+  leaf : Tree
+  node : (left : Tree) → ℕ → (right : Tree) → Tree
+
+-- The inorder traversal: left subtree, entry, right subtree.
+abbrev pub inorder : Tree → List ℕ
+inorder leaf = []
+inorder (node left x right) = inorder left ++ [ x ] ++ inorder right
+
+-- The number of entries.
+abbrev pub size : Tree → ℕ
+size leaf = 0
+size (node left x right) = suc (size left + size right)
+
+-- A valid search tree: the inorder traversal is sorted.
+abbrev pub valid : Tree → Bool
+valid t = sortedb (inorder t)
+
+-- The kth smallest entry (1-based).
+abbrev pub kth : Tree → ℕ → ℕ
+kth t k = get_or (inorder t) (k - 1) 0
+
+pub length_inorder : (t : Tree) → length (inorder t) ≡ size t
+length_inorder leaf = refl
+length_inorder (node left x right) =
+  grind only (lengths, length_inorder left, length_inorder right)
+
+-- The last entry of a list, or 0 for the empty list.
+abbrev pub lastb : List ℕ → ℕ
+lastb [] = 0
+lastb [ x ] = x
+lastb (_ ∷ y ∷ ys) = lastb (y ∷ ys)
+
+-- Appending an entry to a sorted list: the list stays sorted
+-- exactly when its last entry is at most the new entry.
+pub all_ge_append : (a : ℕ) (xs ys : List ℕ)
+  → all_ge a (xs ++ ys) ≡ (all_ge a xs && all_ge a ys)
+all_ge_append a [] ys = grind (append-nil)
+all_ge_append a (x ∷ xs) ys = grind (all_ge_append a xs ys)
+
+pub all_ge_cons_append_singleton : (a z : ℕ) (zs : List ℕ) (x : ℕ)
+  → all_ge a ((z ∷ zs) ++ [ x ]) ≡ (all_ge a (z ∷ zs) && leb a x)
+all_ge_cons_append_singleton a z zs x = grind (all_ge_append a zs [ x ])
+
+-- In a sorted list, the head is at most the last entry.
+pub head_le_lastb : (z : ℕ) (zs : List ℕ)
+  → sortedb (z ∷ zs) ≡ true → z ≤ lastb (z ∷ zs)
+head_le_lastb z [] _ = grind
+head_le_lastb z (w ∷ ws) h =
+  let hzw : z ≤ w = grind only (h) in
+  let ih : w ≤ lastb (w ∷ ws) = head_le_lastb w ws (grind only (h)) in
+  grind only (hzw, ih)
+
+pub sortedb_snoc : (xs : List ℕ) (x : ℕ)
+  → sortedb (xs ++ [ x ]) ≡ (sortedb xs && leb (lastb xs) x)
+sortedb_snoc [] x = grind
+sortedb_snoc [ y ] x = grind (all_ge_append y [] [ x ])
+sortedb_snoc (y ∷ z ∷ zs) x =
+  grind (sortedb_snoc (z ∷ zs) x, all_ge_cons_append_singleton y z zs x, head_le_lastb z zs)
+
+-- The last entry of a nonempty take is the entry at the last index.
+pub lastb_take_suc : (i : ℕ) (xs : List ℕ) (x : ℕ)
+  → get_elem? xs i ≡ Some x → lastb (take (suc i) xs) ≡ x
+lastb_take_suc zero [] x h = absurd (grind (elements, h))
+lastb_take_suc zero [ y ] x h = grind only (elements, h)
+lastb_take_suc zero (y ∷ z ∷ zs) x h = grind only (elements, h)
+lastb_take_suc (suc i) [] x h = absurd (grind (elements, h))
+lastb_take_suc (suc i) [ y ] x h = absurd (grind (elements, lengths, h))
+lastb_take_suc (suc i) (y ∷ z ∷ zs) x h =
+  grind only (lastb_take_suc i (z ∷ zs) x h)
+
+-- An entry at index `k - 1` of the inorder traversal is the kth smallest.
+pub kth_of_get : (t : Tree) (k v : ℕ)
+  → get_elem? (inorder t) (k - 1) ≡ Some v → v ≡ kth t k
+kth_of_get t k v h =
+  let hlt : k - 1 < length (inorder t) = grind (elements, lengths, h) in
+  grind only (get_elem?-eq-get_or (inorder t) 0 hlt, h)

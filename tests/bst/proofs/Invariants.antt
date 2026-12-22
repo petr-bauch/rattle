@@ -1,0 +1,46 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.bst.crate.given use is_valid-given, kth_smallest-given
+use Rattle.bst.crate.given as given
+from Rattle.bst.specs use Tree, size, sortedb
+from RattleGenerated.Prelude use length, take
+from RattleOwnership.References use RefValue
+-- the imports above
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌*◌, ◌*ℤ◌, ◌+◌,
+    ◌++◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- The tree size, for termination of recursion and dropping.
+abbrev pub bst-size : Tree → ℕ
+bst-size t = size t
+
+abbrev pub Tree-impl-Drop-drop-size : Tree → ℕ
+Tree-impl-Drop-drop-size = size
+
+abbrev pub collect-size {𝓁} : given.collect-size-type {𝓁}
+collect-size tree out = size tree.now
+
+-- The scan maintains sortedness of the processed prefix.
+abbrev pub is_valid {𝓁} : is_valid-given {𝓁, _}
+is_valid = record {
+  scan = λ now. now.i ≤ length now.vals
+    × now.ok ≡ sortedb (take (suc now.i) now.vals);
+  scan-measure = λ now. length now.vals - now.i;
+}
+
+abbrev pub kth_smallest {𝓁} : kth_smallest-given {𝓁}
+kth_smallest = record {}

@@ -1,0 +1,32 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- LeetCode 121 specification: the best one-transaction profit over a
+-- price list, as a fold that carries the running minimum.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌*◌, ◌*ℤ◌, ◌+◌,
+    ◌++◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+pub from Rattle.lemmas.specs use ins, isort
+
+-- The kth largest element (1-based): the element at index
+-- `length xs - k` of the sorted list.
+abbrev pub kth_largest : List ℕ → ℕ → ℕ
+kth_largest xs k = get_or (isort xs) (length xs - k) 0
+
+-- An element at the kth-largest index is the kth largest.
+pub kth_largest_of_get : (xs : List ℕ) (k v : ℕ)
+  → get_elem? (isort xs) (length xs - k) ≡ Some v → v ≡ kth_largest xs k
+kth_largest_of_get xs k v h =
+  let hlt : length xs - k < length (isort xs) = grind (elements, lengths, h) in
+  grind only (get_elem?-eq-get_or (isort xs) 0 hlt, h)

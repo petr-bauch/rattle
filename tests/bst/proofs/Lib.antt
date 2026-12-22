@@ -1,0 +1,59 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_lists
+from Rattle.bst.crate.needs use is_valid-returns-goal, kth_smallest-returns-goal, collect-returns-goal
+from Rattle.bst.specs use Tree, inorder, kth, kth_of_get, lastb, lastb_take_suc, length_inorder, node, leaf, size, sortedb, sortedb_snoc, valid
+from Rattle.lemmas.specs use all_ge, memberb
+from Rattle.alloc.specs.Lemmas.Boxed use box_ends, content_panics
+use Rattle.bst.crate.needs as needs
+-- the imports above
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌*◌, ◌*ℤ◌, ◌+◌,
+    ◌++◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, get_or-append, get_or-append_right, get_or-drop,
+    get_or-eq_default, get_or-map_same, get_or-replicate, get_or-reverse, get_or-set-ne,
+    get_or-set_same, get_or-take, lengths, replicate, set, take-length
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+from native.List use take_of_length-le
+-- The `elements` ruleset as it was before the `get_elem?` of `take`/`drop`
+-- rules joined it: those rules disturb this crate's default search.
+pub ruleset elements = (get_or-append, get_or-append_right, get_or-take, get_or-drop,
+    get_or-set_same, get_or-set-ne, get_or-replicate, get_or-reverse, get_or-map_same,
+    get_or-eq_default, get_elem?-eq-none)
+
+pub ruleset default_tactic =
+  (auto, with_elements, with_lists, elements, lengths, sortedb_snoc,
+   lastb_take_suc, length_inorder, take_next, append-nil)
+
+pub is_valid-returns {𝓁} : is_valid-returns-goal {𝓁}
+is_valid-returns known =
+  grind (known.scan.invariant, known.scan-test.is, known.collect.ensures.value, known.new-vals.ensures.value, take_of_length-le, append-nil)
+
+pub kth_smallest-returns {𝓁} : kth_smallest-returns-goal {𝓁}
+kth_smallest-returns known =
+  grind (known.collect.ensures.value, known.new-vals.ensures.value, known.element-value.is, known.deref.ensures.value, kth_of_get, append-nil)
+
+pub collect-returns {𝓁} : collect-returns-goal {𝓁}
+collect-returns known =
+  elim known.match-tree.branch [
+    inl way ↦
+      grind only (way.end-out, ap inorder way.in-Leaf.is,
+        append-nil known.args.out.old)
+  | inr way ↦
+      let is : node way.deref-left.result.now way.in-Node.field-1
+            way.deref-right.result.now ≡ known.args.tree.now = cc in
+      grind (is, way.collect.ensures.value, way.push.ensures.value,
+        way.collect-in-Node.ensures.value, append_assoc)
+  ]

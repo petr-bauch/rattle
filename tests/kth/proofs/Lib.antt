@@ -1,0 +1,74 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_lists
+from Rattle.kth.crate.needs use kth_largest-returns-goal, kth_largest-in_bounds-value-3-goal, kth_largest-build-preserved-goal
+from Rattle.kth.specs use ins, isort, kth_largest, kth_largest_of_get
+from Rattle.lemmas.specs use ins_cons_gt, ins_cons_le, isort_append_singleton, isort_perm
+-- the imports above
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌*◌, ◌*ℤ◌, ◌+◌,
+    ◌++◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set, take-length
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+from native.List use drop-length, Perm-length-eq
+
+pub ruleset default_tactic =
+  (auto, with_elements, with_lists, elements, lengths, ins_cons_le, ins_cons_gt,
+   isort_append_singleton, take_next, drop_next, append-nil, append_assoc,
+   at_front, drop-length, take-length)
+
+pub kth_largest-returns {𝓁} : kth_largest-returns-goal {𝓁}
+kth_largest-returns known =
+  grind (known.build.invariant, known.build-test.is, known.requires.pos, known.requires.inrange, take-length, kth_largest_of_get, isort_perm)
+
+pub kth_largest-in_bounds-value-3 {𝓁} : kth_largest-in_bounds-value-3-goal {𝓁}
+kth_largest-in_bounds-value-3 known =
+  let h1 : length known.deref-3.result.now ≡ length known.build.s =
+    grind only (known.deref-3.ensures.value) in
+  let hperm : length (isort (take known.build.i known.args.items.now))
+      ≡ length (take known.build.i known.args.items.now) =
+    Perm-length-eq (isort_perm (take known.build.i known.args.items.now)) in
+  let htake : length (take known.build.i known.args.items.now)
+      ≡ length known.args.items.now =
+    grind only (lengths, known.build.invariant.0, known.build-test.is,
+      known.len-n.ensures.value) in
+  let h2 : length known.build.s ≡ length known.args.items.now =
+    (ap length known.build.invariant.1 ∙ hperm) ∙ htake in
+  let hlen : length known.deref-3.result.now ≡ length known.args.items.now =
+    grind only (h1, h2) in
+  grind (hlen, known.requires.pos, known.len-n.ensures.value)
+
+pub kth_largest-build-preserved {𝓁} : kth_largest-build-preserved-goal {𝓁}
+kth_largest-build-preserved known =
+  let hj : known.ins.j ≡ length known.build.s =
+    grind only (known.ins.invariant.0, known.ins-test.is, known.len.ensures.value) in
+  let hdrop : drop known.ins.j known.build.s ≡ [] =
+    grind only (hj, drop-length) in
+  let htake : take known.i.result known.args.items.now
+      ≡ take known.build.i known.args.items.now ++ [ known.element-items.value ] =
+    grind only (known.i.is, take_next known.args.items.now known.build.i known.element-items.is) in
+  let hsort : isort (take known.i.result known.args.items.now)
+      ≡ ins known.element-items.value (isort (take known.build.i known.args.items.now)) =
+    grind only (htake, isort_append_singleton (take known.build.i known.args.items.now) known.element-items.value) in
+  elim known.if-not-inserted-2.branch [
+    inl way ↦
+      let hins : known.if-not-inserted-2.out ≡ ins known.element-items.value known.build.s =
+        grind only (known.ins.invariant.2, hdrop, way.if-not-inserted-2.is, way.out-is, way.push-then-not-inserted.ensures.value) in
+      grind (hins, hsort, known.build.invariant.1, known.i.is, known.element-items.is, elements, lengths)
+  | inr way ↦
+      let hins : known.if-not-inserted-2.out ≡ ins known.element-items.value known.build.s =
+        grind only (known.ins.invariant.2, hdrop, way.if-not-inserted-2.is, way.out-is, append-nil) in
+      grind (hins, hsort, known.build.invariant.1, known.i.is, known.element-items.is, elements, lengths)
+  ]

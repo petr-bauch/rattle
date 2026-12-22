@@ -1,0 +1,67 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.editdist.crate.given use edit_distance-given
+from Rattle.editdist.specs use dist
+from RattleGenerated.Prelude use length, drop, drop
+-- the imports above
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌*◌, ◌*ℤ◌, ◌+◌,
+    ◌++◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- `dp[r][c]` is the edit distance between the suffixes starting at
+-- `r` in `a` and `c` in `b`. Rows are built from the last to the
+-- first, and within a row from the last column to the first, so a
+-- row is final from some column onward while it is being built.
+abbrev pub edit_distance {𝓁} : edit_distance-given {𝓁, _}
+edit_distance = record {
+  prefillrows = λ now. now.r0 ≤ length now.a.now + 1
+    × length now.dp ≡ now.r0
+    × ((r : ℕ) (row : List ℕ) → get_elem? now.dp r ≡ Some row
+        → length row ≡ length now.b.now + 1);
+  prefillrows-measure = λ now. length now.a + 1 - now.r0;
+  prefillcells = λ now. now.c0 ≤ length now.b.now + 1
+    × length now.row ≡ now.c0;
+  prefillcells-measure = λ now. length now.b + 1 - now.c0;
+  baserow = λ now. now.j ≤ length now.b.now + 1
+    × length now.dp ≡ length now.a.now + 1
+    × ((r : ℕ) (row : List ℕ) → get_elem? now.dp r ≡ Some row
+        → length row ≡ length now.b.now + 1)
+    × ((c v : ℕ) (row : List ℕ) → get_elem? now.dp (length now.a.now) ≡ Some row
+        → get_elem? row c ≡ Some v → now.j ≤ c
+        → v ≡ dist (drop (length now.a.now) now.a.now) (drop c now.b.now));
+  baserow-measure = λ now. now.j;
+  rows = λ now. now.k ≤ length now.a.now
+    × length now.dp ≡ length now.a.now + 1
+    × ((r : ℕ) (row : List ℕ) → get_elem? now.dp r ≡ Some row
+        → length row ≡ length now.b.now + 1)
+    × ((r c v : ℕ) (row : List ℕ) → get_elem? now.dp r ≡ Some row → now.k ≤ r
+        → get_elem? row c ≡ Some v
+        → v ≡ dist (drop r now.a.now) (drop c now.b.now));
+  rows-measure = λ now. now.k;
+  cells = λ now. now.k ≤ length now.a.now
+    × now.j2 ≤ length now.b.now + 1
+    × length now.dp ≡ length now.a.now + 1
+    × ((r : ℕ) (row : List ℕ) → get_elem? now.dp r ≡ Some row
+        → length row ≡ length now.b.now + 1)
+    × ((r c v : ℕ) (row : List ℕ) → get_elem? now.dp r ≡ Some row → now.k < r
+        → get_elem? row c ≡ Some v
+        → v ≡ dist (drop r now.a.now) (drop c now.b.now))
+    × ((c v : ℕ) (row : List ℕ) → get_elem? now.dp now.k ≡ Some row
+        → get_elem? row c ≡ Some v → now.j2 ≤ c
+        → v ≡ dist (drop now.k now.a.now) (drop c now.b.now));
+  cells-measure = λ now. now.j2;
+}

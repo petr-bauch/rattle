@@ -1,0 +1,311 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- LeetCode 121 specification: the best one-transaction profit over a
+-- price list, as a fold that carries the running minimum.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌&&◌, ◌%◌, ◌*◌, ◌*ℤ◌, ◌+◌,
+    ◌++◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse, perm_middle
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌, subst⁻¹
+from native.List use Perm-length-eq
+
+pub from Rattle.lemmas.specs use
+    all_ge, all_ge_append, all_ge_of_forall, all_ge_true_mem, bool_cases,
+    memberb, memberb_append_intro_left, memberb_append_intro_right,
+    sortedb, sortedb_append, sortedb_get_le, sortedb_take
+
+-- LeetCode 4 specification: twice the median of two sorted arrays,
+-- computed by merging them. The result type is `u64` in code so that
+-- twice the median (the sum of the two middle entries for even total
+-- length) cannot overflow.
+
+-- Merge with fuel `f`; with insufficient fuel it falls back to
+-- appending, which the irrelevance lemma never lets us observe at
+-- the canonical fuel.
+abbrev pub mergef : ℕ → List ℕ → List ℕ → List ℕ
+mergef zero xs ys = xs ++ ys
+mergef (suc f) [] ys = ys
+mergef (suc f) xs [] = xs
+mergef (suc f) (x ∷ xs) (y ∷ ys) = cond (leb x y) (x ∷ mergef f xs (y ∷ ys))
+  (y ∷ mergef f (x ∷ xs) ys)
+
+-- The merged list, at fuel one more than the total length.
+abbrev pub merge : List ℕ → List ℕ → List ℕ
+merge xs ys = mergef (suc (length xs + length ys)) xs ys
+
+-- Twice the median: the sum of the entries at the middle indices of
+-- the merged list (the same entry twice when the length is odd).
+abbrev pub median2 : List ℕ → List ℕ → ℕ
+median2 xs ys =
+  get_or (merge xs ys) ((length (merge xs ys) - 1) / 2) 0
+    + get_or (merge xs ys) (length (merge xs ys) / 2) 0
+
+-- More fuel than the total length changes nothing.
+pub mergef_suc : (f : ℕ) (xs ys : List ℕ)
+  → length xs + length ys ≤ f → mergef (suc f) xs ys ≡ mergef f xs ys
+mergef_suc zero [] [] _ = refl
+mergef_suc zero [] (y ∷ ys) h = absurd (grind (lengths, h))
+mergef_suc zero (x ∷ xs) _ h = absurd (grind (lengths, h))
+mergef_suc (suc f) [] ys _ = refl
+mergef_suc (suc f) (x ∷ xs) [] _ = refl
+mergef_suc (suc f) (x ∷ xs) (y ∷ ys) h =
+  grind (mergef_suc f xs (y ∷ ys) (grind only (lengths, h)),
+         mergef_suc f (x ∷ xs) ys (grind only (lengths, h)))
+
+pub mergef_nil_left : (f : ℕ) (ys : List ℕ) → mergef f [] ys ≡ ys
+mergef_nil_left zero ys = grind (append-nil)
+mergef_nil_left (suc f) ys = refl
+
+pub mergef_nil_right : (f : ℕ) (xs : List ℕ) → mergef f xs [] ≡ xs
+mergef_nil_right zero xs = grind (append-nil)
+mergef_nil_right (suc f) [] = refl
+mergef_nil_right (suc f) (x ∷ xs) = refl
+
+pub merge_nil_left : (ys : List ℕ) → merge [] ys ≡ ys
+merge_nil_left [] = refl
+merge_nil_left (y ∷ ys) =
+  grind (mergef_suc (length (y ∷ ys)) [] (y ∷ ys) omega, lengths)
+
+pub merge_nil_right : (xs : List ℕ) → merge xs [] ≡ xs
+merge_nil_right [] = refl
+merge_nil_right (x ∷ xs) =
+  grind (mergef_suc (length (x ∷ xs)) (x ∷ xs) [] omega, lengths)
+
+-- The merge recurrence at the heads.
+pub mergef_cons_le : (f : ℕ) (x y : ℕ) (xs ys : List ℕ)
+  → x ≤ y → mergef (suc f) (x ∷ xs) (y ∷ ys) ≡ x ∷ mergef f xs (y ∷ ys)
+mergef_cons_le f x y xs ys h = grind only (h)
+
+pub mergef_cons_gt : (f : ℕ) (x y : ℕ) (xs ys : List ℕ)
+  → y < x → mergef (suc f) (x ∷ xs) (y ∷ ys) ≡ y ∷ mergef f (x ∷ xs) ys
+mergef_cons_gt f x y xs ys h = grind only (h)
+
+pub merge_cons_eq : (x : ℕ) (xs : List ℕ) (y : ℕ) (ys : List ℕ)
+  → merge (x ∷ xs) (y ∷ ys) ≡ cond (leb x y) (x ∷ merge xs (y ∷ ys))
+      (y ∷ merge (x ∷ xs) ys)
+merge_cons_eq x xs y ys =
+  grind (mergef_suc (length xs + length (y ∷ ys)) xs (y ∷ ys) omega,
+         mergef_suc (length (x ∷ xs) + length ys) (x ∷ xs) ys omega,
+         lengths)
+
+-- Merging permutes the append.
+pub mergef_perm : (f : ℕ) (xs ys : List ℕ) → Perm (mergef f xs ys) (xs ++ ys)
+mergef_perm zero xs ys = Perm.refl (xs ++ ys)
+mergef_perm (suc f) [] ys = Perm.refl ys
+mergef_perm (suc f) (x ∷ xs) [] =
+  subst⁻¹ (λ l. Perm (x ∷ xs) l) (append-nil (x ∷ xs)) (Perm.refl (x ∷ xs))
+mergef_perm (suc f) (x ∷ xs) (y ∷ ys) =
+  elim (bool_cases (leb x y)) [
+    inl hle ↦
+      let hxy : x ≤ y = grind only (hle) in
+      let t : Perm (x ∷ mergef f xs (y ∷ ys)) ((x ∷ xs) ++ (y ∷ ys)) =
+        Perm.cons x (mergef_perm f xs (y ∷ ys)) in
+      subst⁻¹ (λ l. Perm l ((x ∷ xs) ++ (y ∷ ys)))
+        (mergef_cons_le f x y xs ys hxy) t
+  | inr hle ↦
+      let hyx : y < x = grind only (hle) in
+      let t : Perm (y ∷ mergef f (x ∷ xs) ys) ((x ∷ xs) ++ (y ∷ ys)) =
+        Perm.trans (Perm.cons y (mergef_perm f (x ∷ xs) ys))
+          (Perm.trans (Perm.swap x y (xs ++ ys))
+            (Perm.cons x (Perm.symm (perm_middle xs ys)))) in
+      subst⁻¹ (λ l. Perm l ((x ∷ xs) ++ (y ∷ ys)))
+        (mergef_cons_gt f x y xs ys hyx) t
+  ]
+
+pub merge_perm : (xs ys : List ℕ) → Perm (merge xs ys) (xs ++ ys)
+merge_perm xs ys = mergef_perm (suc (length xs + length ys)) xs ys
+
+-- Every entry of a merge is at least `a` when both inputs' are.
+pub all_ge_mergef : (f : ℕ) (a : ℕ) (xs ys : List ℕ)
+  → all_ge a xs ≡ true → all_ge a ys ≡ true → all_ge a (mergef f xs ys) ≡ true
+all_ge_mergef zero a xs ys h1 h2 = grind only (all_ge_append a xs ys, h1, h2)
+all_ge_mergef (suc f) a [] ys _ h2 = grind only (mergef_nil_left (suc f) ys, h2)
+all_ge_mergef (suc f) a (x ∷ xs) [] h1 _ = grind only (mergef_nil_right (suc f) (x ∷ xs), h1)
+all_ge_mergef (suc f) a (x ∷ xs) (y ∷ ys) h1 h2 =
+  elim (bool_cases (leb x y)) [
+    inl hle ↦
+      let hxy : x ≤ y = grind only (hle) in
+      grind only (mergef_cons_le f x y xs ys hxy, hle, h1,
+        all_ge_mergef f a xs (y ∷ ys) (grind only (h1)) h2)
+  | inr hle ↦
+      let hyx : y < x = grind only (hle) in
+      grind only (mergef_cons_gt f x y xs ys hyx, hle, h2,
+        all_ge_mergef f a (x ∷ xs) ys h1 (grind only (h2)))
+  ]
+
+-- Merging two sorted lists sorts, at fuel at least the total length.
+pub mergef_sorted : (f : ℕ) (xs ys : List ℕ)
+  → length xs + length ys ≤ f
+  → sortedb xs ≡ true → sortedb ys ≡ true → sortedb (mergef f xs ys) ≡ true
+mergef_sorted zero [] [] _ _ _ = refl
+mergef_sorted zero [] (y ∷ ys) h _ _ = absurd (grind (lengths, h))
+mergef_sorted zero (x ∷ xs) _ h _ _ = absurd (grind (lengths, h))
+mergef_sorted (suc f) [] ys _ _ h2 = grind only (mergef_nil_left (suc f) ys, h2)
+mergef_sorted (suc f) (x ∷ xs) [] _ h1 _ = grind only (mergef_nil_right (suc f) (x ∷ xs), h1)
+mergef_sorted (suc f) (x ∷ xs) (y ∷ ys) hb h1 h2 =
+  elim (bool_cases (leb x y)) [
+    inl hle ↦
+      let hxy : x ≤ y = grind only (hle) in
+      let hge : all_ge x xs ≡ true = grind only (h1) in
+      let hgey : all_ge x (y ∷ ys) ≡ true =
+        all_ge_of_forall x (y ∷ ys)
+          (λ b hb. grind only (hxy,
+            all_ge_true_mem y (y ∷ ys) b (grind only (h2)) hb)) in
+      grind only (mergef_cons_le f x y xs ys hxy,
+        all_ge_mergef f x xs (y ∷ ys) hge hgey,
+        mergef_sorted f xs (y ∷ ys) (grind only (lengths, hb)) (grind only (h1)) h2)
+  | inr hle ↦
+      let hyx : y < x = grind only (hle) in
+      let hge : all_ge y ys ≡ true = grind only (h2) in
+      let hgex : all_ge y (x ∷ xs) ≡ true =
+        all_ge_of_forall y (x ∷ xs)
+          (λ b hb. grind only (hyx,
+            all_ge_true_mem x (x ∷ xs) b (grind only (h1)) hb)) in
+      grind only (mergef_cons_gt f x y xs ys hyx,
+        all_ge_mergef f y (x ∷ xs) ys hgex hge,
+        mergef_sorted f (x ∷ xs) ys (grind only (lengths, hb)) h1 (grind only (h2)))
+  ]
+
+pub merge_sorted : (xs ys : List ℕ)
+  → sortedb xs ≡ true → sortedb ys ≡ true → sortedb (merge xs ys) ≡ true
+merge_sorted xs ys h1 h2 =
+  mergef_sorted (suc (length xs + length ys)) xs ys omega h1 h2
+
+-- Appending `x` to a list of copies of `x` puts it at the front.
+pub append_all_eq : (xs : List ℕ) (x : ℕ)
+  → ((b : ℕ) → memberb xs b ≡ true → b ≡ x) → xs ++ [ x ] ≡ x ∷ xs
+append_all_eq [] x _ = refl
+append_all_eq (y ∷ ys) x h =
+  grind only (h y (grind only (elements)),
+    append_all_eq ys x (λ b hb. h b (grind only (elements, hb))))
+
+-- Appending a largest entry to the first list appends it to the merge.
+pub mergef_snoc_max : (f : ℕ) (pre bs : List ℕ) (x : ℕ)
+  → length pre + length bs < f
+  → sortedb pre ≡ true → sortedb bs ≡ true
+  → ((a : ℕ) → memberb pre a ≡ true → a ≤ x)
+  → ((b : ℕ) → memberb bs b ≡ true → b ≤ x)
+  → mergef f (pre ++ [ x ]) bs ≡ mergef f pre bs ++ [ x ]
+mergef_snoc_max (suc f) [] [] x _ _ _ _ _ = refl
+mergef_snoc_max (suc f) [] (y ∷ ys) x hb _ h2 _ hbb =
+  elim (bool_cases (leb x y)) [
+    inl hle ↦
+      let hxy : x ≤ y = grind only (hle) in
+      let hall : (b : ℕ) → memberb (y ∷ ys) b ≡ true → b ≡ x =
+        λ b hb. grind only (hxy, hbb b hb,
+          all_ge_true_mem y (y ∷ ys) b (grind only (h2)) hb) in
+      grind only (mergef_cons_le f x y [] ys hxy, mergef_nil_left f (y ∷ ys),
+        mergef_nil_left (suc f) (y ∷ ys), append_all_eq (y ∷ ys) x hall)
+  | inr hle ↦
+      let hyx : y < x = grind only (hle) in
+      grind only (mergef_cons_gt f x y [] ys hyx, mergef_nil_left f ys,
+        mergef_nil_left (suc f) (y ∷ ys),
+        mergef_snoc_max f [] ys x (grind only (lengths, hb)) refl
+          (grind only (h2)) (λ a ha. absurd (grind only (ha)))
+          (λ b hb. hbb b (grind only (elements, hb))))
+  ]
+mergef_snoc_max (suc f) (a ∷ pre) [] x _ _ _ _ _ = refl
+mergef_snoc_max (suc f) (a ∷ pre) (y ∷ ys) x hb h1 h2 ha hbb =
+  elim (bool_cases (leb a y)) [
+    inl hle ↦
+      let hay : a ≤ y = grind only (hle) in
+      grind only (mergef_cons_le f a y (pre ++ [ x ]) ys hay,
+        mergef_cons_le f a y pre ys hay,
+        mergef_snoc_max f pre (y ∷ ys) x (grind only (lengths, hb))
+          (grind only (h1)) h2
+          (λ b hb. ha b (grind only (elements, hb))) hbb)
+  | inr hle ↦
+      let hya : y < a = grind only (hle) in
+      grind only (mergef_cons_gt f a y (pre ++ [ x ]) ys hya,
+        mergef_cons_gt f a y pre ys hya,
+        mergef_snoc_max f (a ∷ pre) ys x (grind only (lengths, hb))
+          h1 (grind only (h2))
+          ha (λ b hb. hbb b (grind only (elements, hb))))
+  ]
+mergef_snoc_max zero pre bs x hb _ _ _ _ = absurd (omega only (hb, lengths))
+
+pub merge_snoc_max : (pre bs : List ℕ) (x : ℕ)
+  → sortedb pre ≡ true → sortedb bs ≡ true
+  → ((a : ℕ) → memberb pre a ≡ true → a ≤ x)
+  → ((b : ℕ) → memberb bs b ≡ true → b ≤ x)
+  → merge (pre ++ [ x ]) bs ≡ merge pre bs ++ [ x ]
+merge_snoc_max pre bs x h1 h2 ha hb =
+  grind only (mergef_snoc_max (suc (length (pre ++ [ x ]) + length bs)) pre bs x
+      (grind only (lengths)) h1 h2 ha hb,
+    mergef_suc (suc (length pre + length bs)) pre bs omega, lengths)
+
+-- The symmetric snoc lemma, by the same induction on the second list.
+pub mergef_snoc_max_right : (f : ℕ) (pre bs : List ℕ) (y : ℕ)
+  → length pre + length bs < f
+  → sortedb pre ≡ true → sortedb bs ≡ true
+  → ((a : ℕ) → memberb pre a ≡ true → a ≤ y)
+  → ((b : ℕ) → memberb bs b ≡ true → b ≤ y)
+  → mergef f pre (bs ++ [ y ]) ≡ mergef f pre bs ++ [ y ]
+mergef_snoc_max_right (suc f) [] bs y _ _ _ _ _ =
+  grind only (mergef_nil_left (suc f) (bs ++ [ y ]), mergef_nil_left (suc f) bs)
+mergef_snoc_max_right (suc f) (a ∷ pre) [] y hb h1 _ ha _ =
+  elim (bool_cases (leb a y)) [
+    inl hle ↦
+      let hay : a ≤ y = grind only (hle) in
+      grind only (mergef_cons_le f a y pre [] hay, mergef_nil_right f pre,
+        mergef_snoc_max_right f pre [] y (grind only (lengths, hb))
+          (grind only (h1)) refl (λ b hb2. ha b (grind only (elements, hb2)))
+          (λ b hb2. absurd (grind only (hb2))), mergef_nil_right f (a ∷ pre))
+  | inr hle ↦ absurd (grind only (hle, ha a (grind only (elements))))
+  ]
+mergef_snoc_max_right (suc f) (a ∷ pre) (b ∷ bs) y hb h1 h2 ha hbb =
+  elim (bool_cases (leb a b)) [
+    inl hle ↦
+      let hab : a ≤ b = grind only (hle) in
+      grind only (mergef_cons_le f a b pre (bs ++ [ y ]) hab,
+        mergef_cons_le f a b pre bs hab,
+        mergef_snoc_max_right f pre (b ∷ bs) y (grind only (lengths, hb))
+          (grind only (h1)) h2
+          (λ q hq. ha q (grind only (elements, hq))) hbb)
+  | inr hle ↦
+      let hba : b < a = grind only (hle) in
+      grind only (mergef_cons_gt f a b pre (bs ++ [ y ]) hba,
+        mergef_cons_gt f a b pre bs hba,
+        mergef_snoc_max_right f (a ∷ pre) bs y (grind only (lengths, hb))
+          h1 (grind only (h2)) ha
+          (λ q hq. hbb q (grind only (elements, hq))))
+  ]
+mergef_snoc_max_right zero pre bs y hb _ _ _ _ = absurd (omega only (hb, lengths))
+
+-- The symmetric snoc lemma, through commutativity.
+pub merge_snoc_max_right : (pre bs : List ℕ) (y : ℕ)
+  → sortedb pre ≡ true → sortedb bs ≡ true
+  → ((a : ℕ) → memberb pre a ≡ true → a ≤ y)
+  → ((b : ℕ) → memberb bs b ≡ true → b ≤ y)
+  → merge pre (bs ++ [ y ]) ≡ merge pre bs ++ [ y ]
+merge_snoc_max_right pre bs y h1 h2 ha hb =
+  grind only (mergef_snoc_max_right (suc (length pre + length (bs ++ [ y ]))) pre bs y
+      (grind only (lengths)) h1 h2 ha hb,
+    mergef_suc (suc (length pre + length bs)) pre bs omega, lengths)
+
+-- The merged length is the total length.
+pub length_merge : (xs ys : List ℕ) → length (merge xs ys) ≡ length xs + length ys
+length_merge xs ys = grind only (Perm-length-eq (merge_perm xs ys), lengths)
+
+-- Entries at the middle indices sum to twice the median.
+pub median2_of_get : (xs ys : List ℕ) (v1 v2 : ℕ)
+  → get_elem? (merge xs ys) ((length (merge xs ys) - 1) / 2) ≡ Some v1
+  → get_elem? (merge xs ys) (length (merge xs ys) / 2) ≡ Some v2
+  → v1 + v2 ≡ median2 xs ys
+median2_of_get xs ys v1 v2 h1 h2 =
+  let hlt1 : (length (merge xs ys) - 1) / 2 < length (merge xs ys) =
+    grind (elements, lengths, h1) in
+  let hlt2 : length (merge xs ys) / 2 < length (merge xs ys) =
+    grind (elements, lengths, h2) in
+  grind only (get_elem?-eq-get_or (merge xs ys) 0 hlt1,
+    get_elem?-eq-get_or (merge xs ys) 0 hlt2, h1, h2)
