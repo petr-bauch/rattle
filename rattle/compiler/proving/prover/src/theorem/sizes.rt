@@ -81,8 +81,15 @@ pub fn explain_missing(
             if remove_missing(&mut errors, "invariants", &name) {
                 errors.push(Error::NoRule(location, ask_for_size(plan, it.function)));
             } else if remove_unsettled(&mut errors, location) {
+                // An inferred size (from `specs.size`) is not written in Invariants.antt, so the
+                // settled lemma cannot name it until the author writes `NAME-size` there.
+                let written_first = if plan.in_invariants.contains(&name) {
+                    ""
+                } else {
+                    " (write `{name}` there first if it is only inferred from `specs.size`)"
+                };
                 let text = format!(
-                    "`{name}` may read a `&mut`'s last value; add `{name}-settled {{𝓁}} : given.{name}-settled-goal {{𝓁}} {name}` to Invariants.antt"
+                    "`{name}` may read a `&mut`'s last value; add `{name}-settled {{𝓁}} : given.{name}-settled-goal {{𝓁}} {name}` to Invariants.antt{written_first}"
                 );
                 errors.push(Error::NoRule(location, text));
             }

@@ -18,20 +18,47 @@ use crate::omega::kit::{K, Numerals};
 use antt_values::cube::FIELDS;
 use antt_values::{Cx, DefId, Entry, Name, Node, Scope, Set, Tag, Val, View};
 
-/// A term above `LONG` nodes is left out, one up to `SHORT` counts as short, and so many bytes of a term are shown.
-const LONG: u32 = 300;
-const SHORT: u32 = 24;
-const BYTES: u32 = 400;
-/// A call that stands for a match is shown up to so many nodes.
-const CALL: u32 = 60;
+/// Whether refusals are shown concisely (`ANTT_CONCISE_GOALS` set to a non-empty value other than
+/// `0`): fewer terms, clipped shorter. The default (unset) keeps the full showing.
+fn concise() -> bool {
+    static CONCISE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *CONCISE.get_or_init(|| {
+        std::env::var_os("ANTT_CONCISE_GOALS").is_some_and(|v| !v.is_empty() && v != "0")
+    })
+}
+
+/// A term above `long()` nodes is left out, one up to `short()` counts as short, and so many bytes of a
+/// term are shown.
+fn long() -> u32 {
+    if concise() { 40 } else { 300 }
+}
+fn short() -> u32 {
+    if concise() { 8 } else { 24 }
+}
+fn bytes() -> u32 {
+    if concise() { 120 } else { 400 }
+}
+/// A call that stands for a match is shown up to so many nodes. In concise mode this is `long()`,
+/// so a call is never kept here only to be dropped as long downstream.
+fn call() -> u32 {
+    if concise() { long() } else { 60 }
+}
+
+/// How many nodes a goal's part may have and still feed `@parts`. Diagnostics for follow-ups, so
+/// concise mode does not lower it (dropping `@parts` would change what `search` can say next).
+const PART_MAX: u32 = 300;
 /// How many values are handed over, and how many terms that were not looked into.
-const ROWS: usize = 24;
+fn rows() -> usize {
+    if concise() { 4 } else { 24 }
+}
 pub const FEW: usize = 3;
 /// The rank after those of the goal's outermost terms.
-const INNER: u32 = LONG + 1;
+fn inner_rank() -> u32 {
+    long() + 1
+}
 
 fn clipped(it: Part) -> Part {
-    Part::Clipped(it.into(), BYTES)
+    Part::Clipped(it.into(), bytes())
 }
 
 /// A term that cannot be shown is left out of a list.
@@ -107,7 +134,7 @@ impl Search<'_, '_, '_> {
                 head = self.kid(head, 0);
             }
             match self.head(head) {
-                Head::Elim(_) if self.size_shown(shown, CALL).0 <= CALL => shown,
+                Head::Elim(_) if self.size_shown(shown, call()).0 <= call() => shown,
                 Head::Code(..) => shown,
                 _ if self.kids(n).is_empty() => self.node(n).val,
                 _ => {
@@ -195,15 +222,15 @@ impl Search<'_, '_, '_> {
                 continue;
             }
             let spelled = self.spelled(term);
-            let (size, code) = self.size_shown(spelled, LONG);
-            let short = size <= SHORT && !code;
+            let (size, code) = self.size_shown(spelled, long());
+            let short = size <= short() && !code;
             let rank = match (of_the_goal.contains(&term), short) {
-                _ if met.contains(&term) && !inner.contains(&term) => LONG.saturating_sub(size),
-                (true, true) => INNER,
-                (false, true) => INNER + 1,
-                _ => INNER + 2,
+                _ if met.contains(&term) && !inner.contains(&term) => long().saturating_sub(size),
+                (true, true) => inner_rank(),
+                (false, true) => inner_rank() + 1,
+                _ => inner_rank() + 2,
             };
-            rows.extend((size <= LONG).then_some(Row { term, rank, short }));
+            rows.extend((size <= long()).then_some(Row { term, rank, short }));
         }
         let level = |n| match self.head(n) {
             Head::Var(l, _) => l,
@@ -234,7 +261,7 @@ impl Search<'_, '_, '_> {
                 continue;
             };
             had.insert(term);
-            if all.len() == ROWS {
+            if all.len() == rows() {
                 more += 1;
                 continue;
             }
@@ -242,7 +269,8 @@ impl Search<'_, '_, '_> {
                 None => Some(self.as_shown(told)),
                 Some(it) => self.at_the_values(it, self.shown(term)),
             };
-            let kept = rank < INNER || short && (checked.is_some() || told.tag() == Tag::Nat);
+            let kept =
+                rank < inner_rank() || short && (checked.is_some() || told.tag() == Tag::Nat);
             match value {
                 Some(value) => all.push(pair(self.shown_term(term), value, (rank, kept))),
                 None => more += 1,
@@ -263,11 +291,16 @@ impl Search<'_, '_, '_> {
                     && ty.tag() == Tag::Data
                     && let Some(value) = self.at_the_values(it, self.shown(n))
                 {
-                    front.push((n, pair(self.shown_term(n), value, (INNER, true))));
+                    front.push((n, pair(self.shown_term(n), value, (inner_rank(), true))));
                 }
             }
             front.sort_by_key(|it| it.0);
             all.splice(0..0, front.into_iter().map(|it| it.1));
+            // In concise mode the combined showing is capped, the front (the goal's own terms) first.
+            if concise() && all.len() > rows() {
+                more += all.len() - rows();
+                all.truncate(rows());
+            }
         }
         (all, more)
     }
@@ -296,7 +329,7 @@ impl Search<'_, '_, '_> {
         let mut ty = self.tc.m.open(ty);
         if let (Says::Le(a, _) | Says::Eq(a, _), View::Call(d, lv, args)) =
             (self.says(goal.part), self.view(ty))
-            && self.size_shown(ty, CALL).0 > CALL
+            && self.size_shown(ty, call()).0 > call()
         {
             let (mut args, of) = (args.to_vec(), self.type_of(a));
             for side in args.iter_mut().rev().take(2) {
@@ -313,7 +346,7 @@ impl Search<'_, '_, '_> {
     /// The part of the goal, closed over the binders that the search has entered.
     pub fn part_closed(&mut self, goal: Goal) -> Option<Part> {
         let ty = self.ty(goal.part);
-        (self.size_shown(ty, LONG).0 <= LONG).then_some(())?;
+        (self.size_shown(ty, PART_MAX).0 <= PART_MAX).then_some(())?;
         let from = self.tc.cx.depth;
         let to = (self.tc.m.reach(ty, &mut Default::default())).clamp(from, self.cx.depth);
         let cx = self.tc.m.outer(self.cx, to);
@@ -412,7 +445,7 @@ impl Search<'_, '_, '_> {
                 _ => false,
             };
             let spelled = self.spelled(n);
-            if unknown && self.size_shown(spelled, LONG).0 <= LONG {
+            if unknown && self.size_shown(spelled, long()).0 <= long() {
                 all.extend(clipped_if_shown(self.shown_term(n)));
             }
         }
@@ -503,7 +536,7 @@ impl Search<'_, '_, '_> {
     pub fn few_shown(&mut self, all: &[Val]) -> Vec<Part> {
         let mut few = Vec::new();
         for &v in all {
-            if few.len() < FEW && self.size_shown(v, LONG).0 <= LONG {
+            if few.len() < FEW && self.size_shown(v, long()).0 <= long() {
                 few.extend(clipped_if_shown(self.as_shown(v)));
             }
         }

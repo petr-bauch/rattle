@@ -1,0 +1,17 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+#![targets("x86_64-linux")]
+
+/// Counts down from `n` to zero, discarding the count.
+///
+/// This crate is the regression test for size inference: `countdown`
+/// is a one-argument total recursive function, `proofs/Invariants.antt`
+/// defines no `countdown-size`, and its size is inferred from the
+/// `size` that `specs/` names.
+#[total]
+pub fn countdown(n: u32)
+    ensures { ⊤ }
+{
+    if n == 0 { } else { countdown(n - 1) }
+}

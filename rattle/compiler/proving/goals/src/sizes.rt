@@ -8,7 +8,7 @@
 
 use crate::{Callee, Library, Offer, Plan, Planned, linking};
 use antt::Term;
-use base::ItemPath;
+use base::{ItemId, ItemPath};
 use statements::{
     Binding, Error, Form, Named, Scope, Selection, Sort, Terms, Value, apply_all, list, logic,
     part_name,
@@ -24,7 +24,7 @@ impl<'a> Plan<'a> {
         callee: &Callee<'_>,
         offer: Offer,
     ) -> Result<Term, Error> {
-        let written = function.cite(Library::Invariants, "size");
+        let written = self.size_written(function, callee)?;
         let of = with_generics(own_generics(callee, offer), on_models(callee, written, 1)?);
 
         let lemma = format!("{}-size-settled", function.name());
@@ -46,6 +46,51 @@ impl<'a> Plan<'a> {
                 .with("is_settled", Term::lambda("g", is_settled))
                 .into_record(),
         )
+    }
+
+    /// The author's `NAME-size` in `Invariants.antt`, or inferred: when the author wrote none, a
+    /// one-argument function (over a non-`&mut` argument, whose model is the value's) whose crate's
+    /// `specs/` names a `size` — stored under `specs.size`, see `IN_SPECS` in the prover's
+    /// `contracts/owed` — may take that `size` over the argument's model, unless the function
+    /// has generic parameters of its own: `on_models` would apply them to the spec `size`,
+    /// which takes none. A wrong guess cannot be unsound: the checker holds it to `type_of_size`.
+    fn size_written(&self, function: &Planned, callee: &Callee<'_>) -> Result<Term, Error> {
+        let authored = self.in_invariants.contains(&format!("{}-size", function.name()));
+        if !authored
+            && self
+                .in_specs
+                .contains(&ItemId::root(self.krate()).child("specs.size"))
+        {
+            let mut terms = Terms::new(callee.function.item())?;
+            let (_, own) = (terms.bind(Selection::Plain, 0)?, terms.scope.own());
+            let parameters = terms.signature(callee.function, &own)?;
+            let generics = callee.function.item().generics();
+            let own_generics = generics.parameters().len() > generics.inherited() as usize;
+            let one_argument = parameters.len() == 2
+                && !own_generics
+                && !matches!(
+                    parameters[1].form(),
+                    Form::Reference(Access::Unique | Access::Pinned, _)
+                );
+            if one_argument {
+                let specs = ItemPath::root("Rattle").child(self.krate()).child("specs");
+                return Ok(Term::global(&specs, "size"));
+            }
+        }
+        Ok(function.cite(Library::Invariants, "size"))
+    }
+
+    /// The written size term for `function`: its author's `NAME-size`, or the inferred
+    /// `specs.size` when [`Self::size_written`] takes it, else the `Invariants` cite as before.
+    /// Proof terms cite this for smaller goals, so an inferred size stands in the claim where an
+    /// authored abbrev would, and unfolds the same way.
+    pub fn written_size(&self, function: &Planned) -> Term {
+        if let Some(callee) = self.callee(function.id())
+            && let Ok(written) = self.size_written(function, &callee)
+        {
+            return written;
+        }
+        function.cite(Library::Invariants, "size")
     }
 
     /// The name of a type's lemma, if `Invariants.antt` has it.

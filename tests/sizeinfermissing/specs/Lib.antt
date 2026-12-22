@@ -1,0 +1,10 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Bait for size inference: a number-to-number `size` that must not be
+-- taken for the generic `spin` in `src/lib.rt`.
+
+from Prim.Native.Nat use ℕ
+
+abbrev pub size : ℕ → ℕ
+size n = n

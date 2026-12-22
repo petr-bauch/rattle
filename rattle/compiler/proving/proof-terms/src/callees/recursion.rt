@@ -142,7 +142,7 @@ impl<'a> Builder<'a> {
             return Typed::fixed(self.unstated());
         };
 
-        let written = planned.cite(Library::Invariants, "size");
+        let written = self.plan.written_size(planned);
         let mut size = self.at_levels_of(called.function, written);
         for (_, argument) in &slots {
             size = x.apply(size, &[*argument]);
