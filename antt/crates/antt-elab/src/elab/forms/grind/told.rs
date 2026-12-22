@@ -263,7 +263,7 @@ impl Worded for Finding {
                 lowered,
                 too_deep,
                 so_far,
-                not_taken: _,
+                not_taken,
                 recurs,
             } => {
                 ticked(to, tactic).words(" stopped at its own limit of ");
@@ -272,6 +272,15 @@ impl Worded for Finding {
                     to.words(" (lowered by this call's `steps n` or `fits n`)");
                 }
                 to.words(", so the goal may hold");
+                if !not_taken.hypotheses.is_empty() {
+                    // (named here, not on a line under the refusal: that line is left out
+                    // in a trial and in a host's minted text, where these are most wanted)
+                    to.words("; the first search took no instance of ").list(
+                        &not_taken.hypotheses,
+                        ", ",
+                        |to, it| _ = to.words("`").quoted(it).words("`"),
+                    );
+                }
                 if let Some(at) = so_far {
                     to.words(". By the facts that it had used, ").clause(&**at);
                 }
@@ -375,7 +384,7 @@ impl Worded for Finding {
                 a_general_fact,
                 fit_nothing,
                 never_applied,
-                not_taken: _,
+                not_taken,
                 at,
             } => {
                 let nothing = terms.is_empty() && equations.is_empty() && !a_general_fact;
@@ -418,6 +427,13 @@ impl Worded for Finding {
                 if values {
                     to.words(", so these may not break the goal: ")
                         .clause(&**at);
+                }
+                if !not_taken.hypotheses.is_empty() {
+                    to.words("; the first search took no instance of ").list(
+                        &not_taken.hypotheses,
+                        ", ",
+                        |to, it| _ = to.words("`").quoted(it).words("`"),
+                    );
                 }
                 let unused = [
                     (

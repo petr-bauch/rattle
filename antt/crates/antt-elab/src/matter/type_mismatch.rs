@@ -6,6 +6,7 @@
 use super::clauses::{
     BinderSort, OnlyLines, Open, Operator, PairThatWaited, PrintingMetALimit, SidesThatWaited,
     Undetermined, Waited, a_record_is_taken_apart_so, dimension_names, its_fields_are, labels,
+    quote_a_record_type,
     the_nearest_field,
 };
 use super::matches::{Cut, Entry, Of, Valued};
@@ -1159,7 +1160,8 @@ impl Worded for Finding {
                 reason,
                 ..
             } => {
-                to.words("`").term(of).words("` has no field ");
+                to.words("`");
+                quote_a_record_type(to, of).words("` has no field ");
                 ticked(to, label);
                 the_nearest_field(to, fields, label);
                 its_fields_are(to, fields, Some(label));
@@ -1307,7 +1309,8 @@ impl Worded for Finding {
             } => {
                 to.words("the field ");
                 ticked(to, field);
-                to.words(" of `").term(of).words("` is missing");
+                to.words(" of `");
+                quote_a_record_type(to, of).words("` is missing");
                 its_fields_are(to, fields, Some(field));
                 to.clause(reason);
             }
@@ -1517,7 +1520,8 @@ impl Worded for Finding {
                 reason,
             } => {
                 ticked(to, label);
-                to.words(" is not a field of `").term(of).words("`");
+                to.words(" is not a field of `");
+                quote_a_record_type(to, of).words("`");
                 the_nearest_field(to, fields, label);
                 its_fields_are(to, fields, Some(label));
                 to.clause(reason);
@@ -1638,7 +1642,8 @@ impl Worded for Finding {
                 fields,
                 reason,
             } => {
-                to.words("`").term(of).words("` has the field ");
+                to.words("`");
+                quote_a_record_type(to, of).words("` has the field ");
                 ticked(to, field);
                 to.words(", which this pattern leaves out: name it, or end the pattern with `..`");
                 its_fields_are(to, fields, None);

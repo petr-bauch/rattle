@@ -152,6 +152,8 @@ Prefer the native one. Match on `zero` and `suc n` in both. Write an index as `s
 | `∧`, `Σ`, `∃`, `∨`, `True` | `×`, `(x : A) × P x`, that or `∥ ((x : A) × P x) ∥₁`, `⊎` or truncated `∨₁`, `Unit {0}` |
 | `>`, `≥`, `≠`, `∘`, `id` | `b < a`, `b ≤ a`, `≢` (`std.Logic`), a `λ` |
 | `p.1`, `fst`, `⟨a, b, c⟩` | `p.0`; `(a, b, c)`, nested exactly as the type is |
+| `h.mp`, `h.mpr` on an iff | `h.0`, `h.1`: `↔` is a pair, and `.mp` is refused ("the components of a `×` type are projected with `.0`, `.1`") |
+| `h ▸ t` (transport) | no `▸`; rewrite with `rw h t`, or `ap f h ∙ t` when only a congruence is needed |
 | `f {ℕ}`, `@f` | `f {A = ℕ}`; bare braces hold levels, `f {0}` |
 | `[Monoid A]`, `instance` | a record, `⦃m : Monoid A⦄`, `instance abbrev nat_add : Monoid ℕ` |
 | `(e : T)` | `let x : T = e in …` |

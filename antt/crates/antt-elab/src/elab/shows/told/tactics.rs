@@ -555,9 +555,9 @@ impl<'x, 't, 'a, 'g, 'v> Maker<'x, 't, 'a, 'g, 'v> {
         let Some(call) = self.t.el.call_as_written(self.call) else {
             return refusal;
         };
-        // (a host need not lend its term the names that its own text binds)
-        let not_taken = not_taken(&refusal).filter(|_| !self.t.el.toks.minted);
-        let remarks = [not_taken, self.tells_of_blanks(&refusal)];
+        // (hypotheses of which the first search took no instance are named by the
+        // finding itself, so no line goes under the refusal for them)
+        let remarks = [self.tells_of_blanks(&refusal)];
         let (wanting, in_a_trial) = (definitions(field(fields, "@wanting")), self.t.el.in_a_trial);
         let mut refusal = (self.t.el).told_of_a_call(
             &self.cx,
@@ -570,17 +570,6 @@ impl<'x, 't, 'a, 'g, 'v> Maker<'x, 't, 'a, 'g, 'v> {
         }
         refusal
     }
-}
-
-fn not_taken(refusal: &ElabError) -> Option<matter::Added> {
-    use grind::told::Finding::{CountMet, NotLookedInto};
-    let (CountMet { not_taken, .. } | NotLookedInto { not_taken, .. }) =
-        refusal.message.matter()?.by_a_tactic()?.as_a()?
-    else {
-        return None;
-    };
-    let hypotheses = Some(not_taken.hypotheses.clone()).filter(|it| !it.is_empty())?;
-    Some(matter::Added::HypothesesHadNoInstance { hypotheses })
 }
 
 impl Makes for Maker<'_, '_, '_, '_, '_> {
