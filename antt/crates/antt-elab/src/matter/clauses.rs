@@ -141,6 +141,19 @@ pub(super) fn a_record_is_taken_apart_so(to: &mut Wording) {
     );
 }
 
+/// A record type as quoted before its fields are listed: cut only a monster (over
+/// 1000 bytes as stated), so a merely long type still takes the shown-computed
+/// appendix. What it computes to is cut by the same measure where it is substituted.
+pub(super) fn quote_a_record_type<'w>(to: &'w mut Wording, of: &ShownTerm) -> &'w mut Wording {
+    match of.print().len() > 1000 {
+        true => {
+            let cut = of.clone().clipped(300);
+            to.term(&cut)
+        }
+        false => to.term(of),
+    }
+}
+
 /// After a record type has been quoted: the labels of all its fields. `wanted`: as for [`labels`].
 pub(super) fn its_fields_are(to: &mut Wording, fields: &[NamedItem], wanted: Option<&NamedItem>) {
     match fields.is_empty() {

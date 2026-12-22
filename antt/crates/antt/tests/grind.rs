@@ -2314,7 +2314,12 @@ chain f h = grind arith steps 10
     );
     let (_, code, words) = &said["chain"];
     assert_eq!(code, "grind-count-met", "{words}");
-    assert!(words.contains("took no instance of `h`"), "{words}");
+    // (in the refusal itself, where a trial also sees it, and only once)
+    assert!(
+        words.contains(", so the goal may hold; the first search took no instance of `h`"),
+        "{words}"
+    );
+    assert_eq!(words.matches("took no instance of").count(), 1, "{words}");
 }
 
 /// What does not unfold is named in a row and at a count, also behind an abbreviation and in a field.

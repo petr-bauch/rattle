@@ -102,7 +102,7 @@ mod _ {A : Type 0} where
 
   pub mem_b_append_left : (eq : A → A → Bool) (xs ys : List A) (p : A)
     → mem_b eq xs p ≡ true → mem_b eq (xs ++ ys) p ≡ true
-  mem_b_append_left eq [] ys p h = absurd (grind (h))
+  mem_b_append_left eq [] ys p h = grind only (h)
   mem_b_append_left eq (x ∷ xs) ys p h =
     let hcases = bool_cases (eq x p) in
     elim hcases [
@@ -135,10 +135,10 @@ mod _ {A : Type 0} where
       ]
     ]
 
-  pub mem_b_drop_succ : (eq : A → A → Bool)
+  pub mem_b_cons_ne : (eq : A → A → Bool)
     (heq : (x y : A) → eq x y ≡ true → x ≡ y) (ys : List A) (u w : A)
     → mem_b eq (u ∷ ys) w ≡ true → w ≢ u → mem_b eq ys w ≡ true
-  mem_b_drop_succ eq heq ys u w h hne =
+  mem_b_cons_ne eq heq ys u w h hne =
     let hcases = bool_cases (eq u w) in
     elim hcases [
       inl hp ↦ absurd (hne (sym (heq u w hp)))
@@ -147,13 +147,13 @@ mod _ {A : Type 0} where
 
   pub length_pos_of_mem_b : (eq : A → A → Bool) (xs : List A) (p : A)
     → mem_b eq xs p ≡ true → 0 < length xs
-  length_pos_of_mem_b eq [] p h = absurd (grind (h))
+  length_pos_of_mem_b eq [] p h = grind only (h)
   length_pos_of_mem_b eq (x ∷ xs) p h = grind (lengths)
 
   pub anyb_ex : (eq : A → A → Bool) (here : (x : A) → eq x x ≡ true)
     (xs : List A) (f : A → Bool)
     → anyb xs f ≡ true → (x : A) × mem_b eq xs x ≡ true × f x ≡ true
-  anyb_ex eq here [] f h = absurd (grind (h))
+  anyb_ex eq here [] f h = grind only (h)
   anyb_ex eq here (y ∷ ys) f h =
     let hcases = bool_cases (f y) in
     elim hcases [
@@ -167,7 +167,7 @@ mod _ {A : Type 0} where
     (heq : (x y : A) → eq x y ≡ true → x ≡ y)
     (xs : List A) (f : A → Bool) (x : A)
     → mem_b eq xs x ≡ true → f x ≡ true → anyb xs f ≡ true
-  anyb_of_mem eq heq [] f x hm hf = absurd (grind (hm))
+  anyb_of_mem eq heq [] f x hm hf = grind only (hm)
   anyb_of_mem eq heq (y ∷ ys) f x hm hf =
     let hcases = bool_cases (eq y x) in
     elim hcases [
@@ -181,14 +181,14 @@ mod _ {A : Type 0} where
     (heq : (x y : A) → eq x y ≡ true → x ≡ y)
     (xs : List A) (f : A → Bool) (x : A)
     → anyb xs f ≡ false → mem_b eq xs x ≡ true → f x ≡ false
-  anyb_false_all eq heq [] f x ha hm = absurd (grind (hm))
+  anyb_false_all eq heq [] f x ha hm = grind only (hm)
   anyb_false_all eq heq (y ∷ ys) f x ha hm =
     let hcases = bool_cases (eq y x) in
     elim hcases [
       inl hy ↦
         let hxy : y ≡ x = heq y x hy in
         grind only (ha, hxy)
-    | inr hy ↦ anyb_false_all eq heq ys f x (grind only (hy, ha)) (grind only (hy, hm))
+    | inr hy ↦ anyb_false_all eq heq ys f x (grind only (ha)) (grind only (hy, hm))
     ]
 
   pub anyb_all_false : (eq : A → A → Bool) (here : (x : A) → eq x x ≡ true)
@@ -199,11 +199,11 @@ mod _ {A : Type 0} where
     grind (h y (grind only (here y)), anyb_all_false eq here ys f (λ x hx. h x (grind only (hx))))
 
   pub mem_filterb : (eq : A → A → Bool)
-    (heq : (x y : A) → eq x y ≡ true → x ≡ y) (here : (x : A) → eq x x ≡ true)
+    (heq : (x y : A) → eq x y ≡ true → x ≡ y)
     (f : A → Bool) (xs : List A) (p : A)
     → mem_b eq (filterb f xs) p ≡ true → mem_b eq xs p ≡ true × f p ≡ true
-  mem_filterb eq heq here f [] p h = absurd (grind (h))
-  mem_filterb eq heq here f (y ∷ ys) p h =
+  mem_filterb eq heq f [] p h = grind only (h)
+  mem_filterb eq heq f (y ∷ ys) p h =
     let hcases = bool_cases (f y) in
     elim hcases [
       inl hy ↦
@@ -213,20 +213,20 @@ mod _ {A : Type 0} where
             let hyp : y ≡ p = heq y p hp in
             (grind only (hp), grind only (hy, hyp))
         | inr hp ↦
-          let ih = mem_filterb eq heq here f ys p (grind only (hy, hp, h)) in
+          let ih = mem_filterb eq heq f ys p (grind only (hy, hp, h)) in
           (grind only (hp, ih.0), ih.1)
         ]
     | inr hy ↦
-      let ih = mem_filterb eq heq here f ys p (grind only (hy, h)) in
-      (grind only (hy, ih.0), ih.1)
+      let ih = mem_filterb eq heq f ys p (grind only (hy, h)) in
+      (grind only (ih.0), ih.1)
     ]
 
   pub mem_of_filterb : (eq : A → A → Bool)
-    (heq : (x y : A) → eq x y ≡ true → x ≡ y) (here : (x : A) → eq x x ≡ true)
+    (heq : (x y : A) → eq x y ≡ true → x ≡ y)
     (f : A → Bool) (xs : List A) (p : A)
     → mem_b eq xs p ≡ true → f p ≡ true → mem_b eq (filterb f xs) p ≡ true
-  mem_of_filterb eq heq here f [] p hm hf = absurd (grind (hm))
-  mem_of_filterb eq heq here f (y ∷ ys) p hm hf =
+  mem_of_filterb eq heq f [] p hm hf = grind only (hm)
+  mem_of_filterb eq heq f (y ∷ ys) p hm hf =
     let hcases = bool_cases (eq y p) in
     elim hcases [
       inl hp ↦
@@ -235,8 +235,8 @@ mod _ {A : Type 0} where
     | inr hp ↦
       let hcases2 = bool_cases (f y) in
       elim hcases2 [
-        inl hy ↦ grind only (hp, hy, mem_of_filterb eq heq here f ys p (grind only (hp, hm)) hf)
-      | inr hy ↦ grind only (hp, hy, mem_of_filterb eq heq here f ys p (grind only (hp, hm)) hf)
+        inl hy ↦ grind only (hp, hy, mem_of_filterb eq heq f ys p (grind only (hp, hm)) hf)
+      | inr hy ↦ grind only (hp, hy, mem_of_filterb eq heq f ys p (grind only (hp, hm)) hf)
       ]
     ]
 
@@ -274,7 +274,7 @@ mod _ {A : Type 0} where
     → ((x : A) → mem_b eq xs x ≡ true → f x ≡ true → g x ≡ true)
     → ((x : A) × mem_b eq xs x ≡ true × g x ≡ true × (f x ≢ true))
     → length (filterb f xs) < length (filterb g xs)
-  filterb_length_lt eq heq here f g [] h (x, hm, hg, hf) = absurd (grind (hm))
+  filterb_length_lt eq heq here f g [] h (x, hm, hg, hf) = grind only (hm)
   filterb_length_lt eq heq here f g (y ∷ ys) h wit =
     let hcases = bool_cases (f y) in
     elim hcases [

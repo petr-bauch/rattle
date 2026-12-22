@@ -803,8 +803,6 @@ pub enum Added {
     AnEntryLeavesFieldsOpen { entry: Quoted },
     /// The line under a refusal of a tactic that goes by the hypotheses, where the text around the call binds an explicit argument as `_`.
     AnArgumentIsBoundAsABlank,
-    /// The line under a refusal of `grind`, on hypotheses of which its first search took no instance. It is no advice: such a hypothesis is often idle.
-    HypothesesHadNoInstance { hypotheses: Vec<Quoted> },
     /// A line under the refusal of a `first_of`, on another of its calls, which stopped at a bound of its own: at this count, if it is one of `grind`'s (`too_deep`: at the depth of a case split).
     AnotherCallGaveUp { called: NamedItem, count: Option<crate::elab::forms::grind::told::Count>, too_deep: bool },
     /// The line under a call's refusal on definitions in its terms and types that an `unfolding` line would open.
@@ -1312,13 +1310,6 @@ impl Added {
             Added::AnArgumentIsBoundAsABlank => message.add_a_line(
                 "\nthis tactic doesn't see an argument bound as `_`. If it's a hypothesis that the goal needs, name it".into(),
             ),
-            Added::HypothesesHadNoInstance { hypotheses } => {
-                message.add_a_line(Wording::in_one_string(|to| {
-                    to.words("\nthe first search took no instance of ")
-                        .list(hypotheses, ", ", |to, it| _ = to.words("`").quoted(it).words("`"))
-                        .words(" (if the goal needs one, list it with its arguments)");
-                }));
-            }
             Added::AnotherCallGaveUp { called, count, too_deep } => {
                 message.add_a_line(Wording::in_one_string(|to| {
                     to.words("\nalso tried: `").name(called).words("` stopped at ");

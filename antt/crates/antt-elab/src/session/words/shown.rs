@@ -2466,15 +2466,20 @@ impl TaskCx<'_> {
                 }
                 for stated in quotes {
                     let instead = |it| ShownTerm::Term(copy.clone().in_the_place_of(it).into());
+                    // (a computed form of kilobytes is cut as a stated monster is, in `quote_a_record_type`)
+                    let cut = |c: ShownTerm| match c.print().len() > 1000 {
+                        true => c.clipped(300),
+                        false => c,
+                    };
                     match (&stated, sides[k].told_beside) {
                         // (the quote already reads as the computed form, so a line would only repeat it)
                         _ if crate::message::antt_syntax::part(&stated.part()) == text => {}
                         (ShownTerm::Term(_), true) => short.push(ShownComputed {
-                            computed: ShownTerm::Term(copy.clone().into()),
+                            computed: cut(ShownTerm::Term(copy.clone().into())),
                             stated,
                         }),
                         (ShownTerm::Term(it), false) => terms.push(ShownComputed {
-                            computed: instead(it),
+                            computed: cut(instead(it)),
                             stated,
                         }),
                         (ShownTerm::Clipped(it, most), false) => terms.push(ShownComputed {
