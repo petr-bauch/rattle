@@ -6334,12 +6334,12 @@ pasted P a w h = grind (w.one 3, h 3)
     let says = |name: &str, what: &str| {
         assert!(said[name].2.contains(what), "{name}: {}", said[name].2);
     };
-    says("idle", "no instance of `h` (if the goal needs one");
-    says("field", "no instance of `w.one` (");
+    says("idle", "took no instance of `h`");
+    says("field", "took no instance of `w.one`");
     assert_eq!(said["at-a-count"].1, "grind-count-met");
-    says("at-a-count", "no instance of `h` (");
-    says("four", "no instance of `h`, `i`, `j` (");
-    says("listed-bare", "no instance of `h` (");
+    says("at-a-count", "took no instance of `h`");
+    says("four", "took no instance of `h`, `i`, `j`");
+    says("listed-bare", "took no instance of `h`");
     for name in [
         "twice",
         "unwritten",
@@ -6412,9 +6412,10 @@ fn under_a_probe_the_remarks_stand_in_the_goals_block() {
     let text = "x : (f : ℕ → ℕ) (a : ℕ) → a < 3 → ((n : ℕ) → n * 2 ≤ a) → f a ≤ a\nx f a _ h = {! grind !}\n";
     let out = run_as("check", "probe", &[("Lib.antt", &format!("{HEAD}{text}"))]);
     let said = String::from_utf8_lossy(&out.stdout) + String::from_utf8_lossy(&out.stderr);
-    for line in ["the first search took no", "this tactic doesn't see"] {
-        assert!(said.contains(&format!("\n  {line}")), "{said}");
-    }
+    // (the untaken hypotheses stand in the refusal itself, in a probe too; the
+    // blank-argument remark stays on its own line in the goal's block)
+    assert!(said.contains("the first search took no instance of `h`"), "{said}");
+    assert!(said.contains("\n  this tactic doesn't see"), "{said}");
 }
 
 #[test]
