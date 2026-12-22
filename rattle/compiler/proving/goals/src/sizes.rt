@@ -49,23 +49,25 @@ impl<'a> Plan<'a> {
     }
 
     /// The author's `NAME-size` in `Invariants.antt`, or inferred: when the author wrote none, a
-    /// one-argument function may take its crate's spec `size` (which `specs/` names) as its size.
-    /// A wrong guess cannot be unsound: the checker holds it to `type_of_size`.
+    /// one-argument function (over a non-`&mut` argument, whose model is the value's) whose crate's
+    /// `specs/` names a `size` — stored under `specs.size`, see `IN_SPECS` in the prover's
+    /// `contracts/owed` — may take that `size` over the argument's model. A wrong guess cannot be
+    /// unsound: the checker holds it to `type_of_size`.
     fn size_written(&self, function: &Planned, callee: &Callee<'_>) -> Result<Term, Error> {
         let authored = self.in_invariants.contains(&format!("{}-size", function.name()));
         if !authored
             && self
                 .in_specs
-                .contains(&ItemId::root(self.krate()).child("size"))
+                .contains(&ItemId::root(self.krate()).child("specs.size"))
         {
             let mut terms = Terms::new(callee.function.item())?;
             let (_, own) = (terms.bind(Selection::Plain, 0)?, terms.scope.own());
-            let one_argument = terms
-                .signature(callee.function, &own)?
-                .into_iter()
-                .skip(1)
-                .count()
-                == 1;
+            let parameters = terms.signature(callee.function, &own)?;
+            let one_argument = parameters.len() == 2
+                && !matches!(
+                    parameters[1].form(),
+                    Form::Reference(Access::Unique | Access::Pinned, _)
+                );
             if one_argument {
                 let specs = ItemPath::root("Rattle").child(self.krate()).child("specs");
                 return Ok(Term::global(&specs, "size"));
