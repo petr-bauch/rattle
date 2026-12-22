@@ -20,19 +20,11 @@ from Rattle.core.specs.Lemmas.Unsafe.Elements use
     at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
     swap_permutes, take_next
 from native.List use
-    get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, get_or-append, get_or-append_right, get_or-drop,
-    get_or-eq_default, get_or-map_same, get_or-replicate, get_or-reverse, get_or-set-ne,
-    get_or-set_same, get_or-take, lengths, replicate, set, take-length
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set, take-length
 from std.List use Perm, append-nil, append_assoc, map, reverse
 use std.List.Perm
 from std.Path use ap, subst, sym, ◌∙◌
 from native.List use take_of_length-le
--- The `elements` ruleset as it was before the `get_elem?` of `take`/`drop`
--- rules joined it: those rules disturb this crate's default search.
-pub ruleset elements = (get_or-append, get_or-append_right, get_or-take, get_or-drop,
-    get_or-set_same, get_or-set-ne, get_or-replicate, get_or-reverse, get_or-map_same,
-    get_or-eq_default, get_elem?-eq-none)
-
 pub ruleset default_tactic =
   (auto, with_elements, with_lists, elements, lengths, sortedb_snoc,
    lastb_take_suc, length_inorder, take_next, append-nil)
