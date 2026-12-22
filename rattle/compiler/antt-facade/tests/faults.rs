@@ -432,3 +432,57 @@ my_body = record { code = found (more 42 end); Claims = secret_claim }
     assert!(computed.is_accepted(), "{:?}", computed.error(0));
     assert_eq!(computed.computed(0), [42]);
 }
+
+#[test]
+fn compute_does_not_unfold_withheld_used_record_field() {
+    const BODY_LOGIC: &str = "from Prim.Native.Nat use ℕ
+pub data Bytes : Type 0 where
+  end : Bytes
+  more : ℕ → Bytes → Bytes
+pub data Found : Type 0 where
+  nothing : Found
+  found : Bytes → Found
+pub record Body : Type 1 where
+  pub code : Found
+  pub Claims : Type 0
+";
+    const SECRET: &str = "from Prim.Native.Nat use ℕ
+from Logic use Found, end, found, more
+pub secret_claim : Type 0
+secret_claim = ℕ
+pub secret_code : Found
+secret_code = found (more 42 end)
+";
+    const SPEC: &str = "from Logic use Body
+from Secret use secret_claim, secret_code
+abbrev pub my_body : Body
+my_body = record { code = secret_code; Claims = secret_claim }
+";
+
+    let mut first = Project::default();
+    add_file(&mut first, "Logic", BODY_LOGIC);
+    add_file(&mut first, "Secret", SECRET);
+    add_file(&mut first, "Spec", SPEC);
+    first.export(&path("Logic"));
+    first.export(&path("Secret"));
+    first.export(&path("Spec"));
+    let exported = check(first, "withheld-used-export");
+    assert!(exported.is_accepted(), "{:?}", exported.error(0));
+    let interface = exported.interface().to_vec();
+
+    let mut second = Project::default();
+    second.add_interface(&interface);
+    let mut bytes_mod = Module::default();
+    bytes_mod.define(
+        "code",
+        global("Logic", "Found"),
+        Term::project(global("Spec", "my_body"), "code"),
+        false,
+        0,
+    );
+    second.add_module(&path("Bytes"), bytes_mod);
+    second.compute(&path("Bytes"), "code");
+    let computed = check(second, "withheld-used-compute");
+    assert!(computed.is_accepted(), "{:?}", computed.error(0));
+    assert!(computed.computed(0).is_empty());
+}

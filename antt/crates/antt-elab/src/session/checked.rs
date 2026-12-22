@@ -1159,6 +1159,13 @@ pub(super) fn symbols_reached(
                     todo.push(ty);
                 }
                 Some((DefBody::Checked(t), _)) => todo.push(t),
+                // Safe to skip withheld bodies for every caller (`looked_at`/`normal_form_of`,
+                // `words/shown.rs`, and `KernelItems::value`): all are display-only or confirm
+                // the computed datum converts with the definition (`items.rs::confirmed`).
+                // During evaluation `values.rs` returns `Late::NotYet` for `DefBody::Withheld`,
+                // so a withheld body is never unfolded (no `CofSym` inside it is reachable) and
+                // stays neutral if actually forced (refused as non-data by `KernelItems::value`,
+                // or left folded when printing normal forms).
                 Some((DefBody::Assumed | DefBody::Symbol(_) | DefBody::Withheld, _)) => {}
                 None => {}
             },

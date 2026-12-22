@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 load("@rattle//bazel:rules.bzl", "rattle_binary")
+load(":run_test.bzl", "run_binary_test")
 
 rattle_binary(
     name = "ct_crypto",
@@ -13,4 +14,14 @@ rattle_binary(
     o3 = True,
     whole_program = True,
     deps = ["@rattle//library/std"],
+)
+
+run_binary_test(
+    name = "ct_crypto_test",
+    program = ":ct_crypto",
+)
+
+run_binary_test(
+    name = "ct_crypto_o3_test",
+    program = ":ct_crypto.o3",
 )

@@ -74,7 +74,7 @@ The code has to restore `rbx`, `rbp`, `rsp` and `r12` to `r15`. Its frame is the
 - An instruction may lack some forms, mostly on 8, 16 or 32 bits, such as `cmp al (imm 10)`, `test al al`, `mov al (at rdi 0)`, `movsx eax al` and `lea eax (at rdi 1)`. The error says which instruction has none.
 - AVX-512 works on 512 bits only. A mask can select lanes of a register, but not of memory.
 - `../reordering` assumes that every function has MIR, so its corollary doesn't apply to a verdict with an `asm fn`.
-- `ConstantTime` and `Proofs/ConstantTime` define architectural leakage traces, a fixed-latency opcode whitelist, exact instruction counting (`RunsWithLeakage`), determinism, and soundness (`wl_sound`) over this machine model. Microarchitectural side channels remain outside `x86/docs/CLAIM.md`.
+- `ConstantTime` and `Proofs/ConstantTime` define architectural leakage traces, a fixed-latency opcode whitelist, exact instruction counting (`RunsWithLeakage`), determinism, and soundness (`wl_sound`) over this machine model. Microarchitectural side channels remain outside `x86-model/x86-user/docs/CLAIM.md`.
 
 ## Reading order
 
