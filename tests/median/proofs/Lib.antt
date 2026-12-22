@@ -8,7 +8,7 @@ from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_lists
 from Rattle.median.crate.needs use median_twice-returns-goal, median_twice-merge-preserved-goal, median_twice-rest_a-preserved-goal, median_twice-rest_b-preserved-goal
 from Rattle.median.specs use length_merge, median2, median2_of_get, merge, merge_snoc_max, merge_snoc_max_right, sortedb_take
 from Rattle.lemmas.specs use memberb, memberb_singleton, sortedb_get_le
-from Rattle.core.specs.Lemmas.Lists use mem_b_append_inv, mem_b_append_left
+from Rattle.core.specs.Lemmas.Lists use mem_b_append_inv, mem_b_append_left, mem_b_append_right
 -- the imports above
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
@@ -16,7 +16,7 @@ from RattleGenerated.Prelude use
     inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌*◌, ◌*ℤ◌, ◌+◌,
     ◌++◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
 from Rattle.core.specs.Lemmas.Unsafe.Elements use
-    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some, take_at,
     swap_permutes, take_next
 from native.List use
     elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set, take-length
@@ -71,12 +71,12 @@ median_twice-merge-preserved known =
       → z ≤ known.element-b.value =
     λ z hz. grind only (hgob,
       (known.merge.invariant.3 z
-        (memberb_append_intro_right _ _ z hz)).1 hjlt) in
+        (mem_b_append_right eqb _ _ z hz)).1 hjlt) in
   let hle_ba : (z : ℕ) → memberb (take known.merge.j known.args.b.now) z ≡ true
       → z ≤ known.element-a.value =
     λ z hz. grind only (hgoa,
       (known.merge.invariant.3 z
-        (memberb_append_intro_right _ _ z hz)).0 hilt) in
+        (mem_b_append_right eqb _ _ z hz)).0 hilt) in
   let hle_ab : (z : ℕ) → memberb (take known.merge.i known.args.a.now) z ≡ true
       → z ≤ known.element-b.value =
     λ z hz. grind only (hgob,
@@ -153,7 +153,7 @@ median_twice-merge-preserved known =
                grind only (hlt', way.i-is, way.i.is, hpair, hle_ba z hzb),
                λ hlt'. grind only (hlt', way.j-is,
                  (known.merge.invariant.3 z
-                   (memberb_append_intro_right _ _ z hzb)).1
+                   (mem_b_append_right eqb _ _ z hzb)).1
                    (grind only (hlt', way.j-is))))
          ],
        known.merge.invariant.4, known.merge.invariant.5)
@@ -199,7 +199,7 @@ median_twice-merge-preserved known =
                  (λ hlt'. grind only (hlt', way.i-is,
                     ap (λ n. get_or known.args.a.now n 0) way.i-is,
                     (known.merge.invariant.3 z
-                      (memberb_append_intro_right _ _ z hzj)).0
+                      (mem_b_append_right eqb _ _ z hzj)).0
                       (omega only (hlt', way.i-is))),
                   λ hlt'.
                     let hpair : known.element-b.value
@@ -246,7 +246,7 @@ median_twice-rest_a-preserved known =
       → z ≤ known.element-a.value =
     λ z hz. grind only (hgoa,
       (known.rest_a.invariant.3 z
-        (memberb_append_intro_right _ _ z hz)).0 hilt) in
+        (mem_b_append_right eqb _ _ z hz)).0 hilt) in
   let htake_a : take (suc known.rest_a.i) known.args.a.now
       ≡ take known.rest_a.i known.args.a.now ++ [ known.element-a.value ] =
     take_at _ known.rest_a.i known.element-a.is in
@@ -289,7 +289,7 @@ median_twice-rest_a-preserved known =
             hle_ba z hzb),
           λ hlt'. grind only (hlt',
             (known.rest_a.invariant.3 z
-              (memberb_append_intro_right _ _ z hzb)).1 hlt'))
+              (mem_b_append_right eqb _ _ z hzb)).1 hlt'))
      ],
    known.rest_a.invariant.4, known.rest_a.invariant.5,
    λ hlt'. known.rest_a.invariant.6 hilt)
@@ -304,7 +304,7 @@ median_twice-rest_b-preserved known =
       → z ≤ known.element-b.value =
     λ z hz. grind only (hgob,
       (known.rest_b.invariant.3 z
-        (memberb_append_intro_right _ _ z hz)).1 hjlt) in
+        (mem_b_append_right eqb _ _ z hz)).1 hjlt) in
   let hle_ab : (z : ℕ) → memberb (take known.rest_a.i known.args.a.now) z ≡ true
       → z ≤ known.element-b.value =
     λ z hz. grind only (hgob,
@@ -347,7 +347,7 @@ median_twice-rest_b-preserved known =
            inl hzj ↦
              (λ hlt'. grind only (hlt',
                 (known.rest_b.invariant.3 z
-                  (memberb_append_intro_right _ _ z hzj)).0 hlt'),
+                  (mem_b_append_right eqb _ _ z hzj)).0 hlt'),
               λ hlt'. grind only (hlt', known.j.is,
                 hpair (grind only (hlt', known.j.is)), hle_b z hzj))
          | inr hzeb ↦

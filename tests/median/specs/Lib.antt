@@ -19,6 +19,7 @@ use std.List.Perm
 from std.Path use ap, subst, sym, ◌∙◌, subst⁻¹
 from native.List use Perm-length-eq
 
+from Rattle.core.specs.Lemmas.Lists use bool_cases
 pub from Rattle.lemmas.specs use
     all_ge, all_ge_append, all_ge_of_forall, all_ge_true_mem, memberb, sortedb,
     sortedb_append, sortedb_get_le, sortedb_take
