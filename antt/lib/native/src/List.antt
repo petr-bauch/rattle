@@ -156,23 +156,23 @@ mod _ {ℓ} {A : Type ℓ} where
   drop-take (suc m) (suc n) (x ∷ xs) =
       drop-take m n xs ∙ ap (λ k. take k (drop m xs)) (sym (suc-sub-suc n m))
 
-  pub get_elem?-take_of_lt : (n j : ℕ) (l : List A) → j < n → get_elem? (take n l) j ≡ get_elem? l j
-  get_elem?-take_of_lt zero j l h = absurd (not-suc-le-zero h)
-  get_elem?-take_of_lt (suc n) j [] h = refl
-  get_elem?-take_of_lt (suc n) zero (x ∷ xs) h = refl
-  get_elem?-take_of_lt (suc n) (suc j) (x ∷ xs) h = get_elem?-take_of_lt n j xs (le_of_suc-le-suc h)
+  pub get_elem?-take_of_lt : (n : ℕ) (l : List A) (j : ℕ) → j < n → get_elem? (take n l) j ≡ get_elem? l j
+  get_elem?-take_of_lt zero l j h = absurd (not-suc-le-zero h)
+  get_elem?-take_of_lt (suc n) [] j h = refl
+  get_elem?-take_of_lt (suc n) (x ∷ xs) zero h = refl
+  get_elem?-take_of_lt (suc n) (x ∷ xs) (suc j) h = get_elem?-take_of_lt n xs j (le_of_suc-le-suc h)
 
-  pub get_elem?-take_of_ge : (n j : ℕ) (l : List A) → n ≤ j → get_elem? (take n l) j ≡ none
-  get_elem?-take_of_ge zero j l h = refl
-  get_elem?-take_of_ge (suc n) j [] h = refl
-  get_elem?-take_of_ge (suc n) zero (x ∷ xs) h = absurd (not-suc-le-zero h)
-  get_elem?-take_of_ge (suc n) (suc j) (x ∷ xs) h = get_elem?-take_of_ge n j xs (le_of_suc-le-suc h)
+  pub get_elem?-take_of_ge : (n : ℕ) (l : List A) (j : ℕ) → n ≤ j → get_elem? (take n l) j ≡ none
+  get_elem?-take_of_ge zero l j h = refl
+  get_elem?-take_of_ge (suc n) [] j h = refl
+  get_elem?-take_of_ge (suc n) (x ∷ xs) zero h = absurd (not-suc-le-zero h)
+  get_elem?-take_of_ge (suc n) (x ∷ xs) (suc j) h = get_elem?-take_of_ge n xs j (le_of_suc-le-suc h)
 
-  pub get_elem?-drop : (n j : ℕ) (l : List A) → get_elem? (drop n l) j ≡ get_elem? l (n + j)
-  get_elem?-drop zero j l = ap (λ k. get_elem? l k) (sym (zero-add j))
-  get_elem?-drop (suc n) j [] = refl
-  get_elem?-drop (suc n) j (x ∷ xs) =
-      get_elem?-drop n j xs ∙ ap (λ k. get_elem? (x ∷ xs) k) (sym (suc-add n j))
+  pub get_elem?-drop : (n : ℕ) (l : List A) (j : ℕ) → get_elem? (drop n l) j ≡ get_elem? l (n + j)
+  get_elem?-drop zero l j = ap (λ k. get_elem? l k) (sym (zero-add j))
+  get_elem?-drop (suc n) [] j = refl
+  get_elem?-drop (suc n) (x ∷ xs) j =
+      get_elem?-drop n xs j ∙ ap (λ k. get_elem? (x ∷ xs) k) (sym (suc-add n j))
 
   pub take-append : (n : ℕ) (s t : List A) → take n (s ++ t) ≡ take n s ++ take (n - length s) t
   take-append n [] t =
@@ -510,8 +510,11 @@ pub ruleset lengths = (length-append, length-take, length-drop, length-set, leng
 -- type, add the law at its list and default: `get_elem?-eq-get_or l 0`, `get_or-map_of_lt l 0`.
 pub ruleset elements = (get_or-append, get_or-append_right, get_or-take, get_or-drop,
     get_or-set_same, get_or-set-ne, get_or-replicate, get_or-reverse, get_or-map_same,
-    get_or-eq_default, get_elem?-eq-none, get_elem?-take_of_lt,
-    get_elem?-take_of_ge, get_elem?-drop)
+    get_or-eq_default, get_elem?-eq-none)
+
+-- `get_elem?` of a `take`/`drop`, beside `elements`: opt-in, because widening `elements` itself
+-- disturbed default searches that already worked (observed in downstream crates).
+pub ruleset elements_take_drop = (get_elem?-take_of_lt, get_elem?-take_of_ge, get_elem?-drop)
 
 -- The two sets in use, and a lemma of std's carried over.
 
