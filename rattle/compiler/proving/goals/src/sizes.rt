@@ -8,7 +8,7 @@
 
 use crate::{Callee, Library, Offer, Plan, Planned, linking};
 use antt::Term;
-use base::ItemPath;
+use base::{ItemId, ItemPath};
 use statements::{
     Binding, Error, Form, Named, Scope, Selection, Sort, Terms, Value, apply_all, list, logic,
     part_name,
@@ -24,7 +24,7 @@ impl<'a> Plan<'a> {
         callee: &Callee<'_>,
         offer: Offer,
     ) -> Result<Term, Error> {
-        let written = function.cite(Library::Invariants, "size");
+        let written = self.size_written(function, callee)?;
         let of = with_generics(own_generics(callee, offer), on_models(callee, written, 1)?);
 
         let lemma = format!("{}-size-settled", function.name());
@@ -46,6 +46,32 @@ impl<'a> Plan<'a> {
                 .with("is_settled", Term::lambda("g", is_settled))
                 .into_record(),
         )
+    }
+
+    /// The author's `NAME-size` in `Invariants.antt`, or inferred: when the author wrote none, a
+    /// one-argument function may take its crate's spec `size` (which `specs/` names) as its size.
+    /// A wrong guess cannot be unsound: the checker holds it to `type_of_size`.
+    fn size_written(&self, function: &Planned, callee: &Callee<'_>) -> Result<Term, Error> {
+        let authored = self.in_invariants.contains(&format!("{}-size", function.name()));
+        if !authored
+            && self
+                .in_specs
+                .contains(&ItemId::root(self.krate()).child("size"))
+        {
+            let mut terms = Terms::new(callee.function.item())?;
+            let (_, own) = (terms.bind(Selection::Plain, 0)?, terms.scope.own());
+            let one_argument = terms
+                .signature(callee.function, &own)?
+                .into_iter()
+                .skip(1)
+                .count()
+                == 1;
+            if one_argument {
+                let specs = ItemPath::root("Rattle").child(self.krate()).child("specs");
+                return Ok(Term::global(&specs, "size"));
+            }
+        }
+        Ok(function.cite(Library::Invariants, "size"))
     }
 
     /// The name of a type's lemma, if `Invariants.antt` has it.
