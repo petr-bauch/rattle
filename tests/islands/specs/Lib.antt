@@ -27,7 +27,7 @@ from std.List use Perm, append-nil, append_assoc, map, reverse, ◌++◌
 use std.List.Perm
 from std.Path use ap, subst, sym, ◌∙◌
 from Rattle.core.specs.Lemmas.Lists use
-    mem_b, anyb, mem_b_append_left, mem_b_append_right, mem_b_append_inv, mem_b_drop_succ,
+    mem_b, anyb, mem_b_append_left, mem_b_append_right, mem_b_append_inv, mem_b_cons_ne,
     length_pos_of_mem_b,
     anyb_ex as anyb_ex_gen, anyb_of_mem as anyb_of_mem_gen,
     anyb_false_all as anyb_false_all_gen, anyb_all_false as anyb_all_false_gen,
@@ -174,7 +174,7 @@ mem_pair_append_inv xs ys p h = mem_b_append_inv eq_pair xs ys p h
 
 pub mem_pair_drop_succ : (ys : List (ℕ × ℕ)) (u w : ℕ × ℕ)
   → mem_pair (u ∷ ys) w ≡ true → w ≢ u → mem_pair ys w ≡ true
-mem_pair_drop_succ ys u w h hne = mem_b_drop_succ eq_pair eq_pair_true ys u w h hne
+mem_pair_drop_succ ys u w h hne = mem_b_cons_ne eq_pair eq_pair_true ys u w h hne
 
 pub length_pos_of_mem : (xs : List (ℕ × ℕ)) (p : ℕ × ℕ)
   → mem_pair xs p ≡ true → 0 < length xs
@@ -198,11 +198,11 @@ anyb_all_false xs f h = anyb_all_false_gen eq_pair eq_pair_refl xs f h
 
 pub mem_filterb : (f : (ℕ × ℕ) → Bool) (xs : List (ℕ × ℕ)) (p : ℕ × ℕ)
   → mem_pair (filterb f xs) p ≡ true → mem_pair xs p ≡ true × f p ≡ true
-mem_filterb f xs p h = mem_filterb_gen eq_pair eq_pair_true eq_pair_refl f xs p h
+mem_filterb f xs p h = mem_filterb_gen eq_pair eq_pair_true f xs p h
 
 pub mem_of_filterb : (f : (ℕ × ℕ) → Bool) (xs : List (ℕ × ℕ)) (p : ℕ × ℕ)
   → mem_pair xs p ≡ true → f p ≡ true → mem_pair (filterb f xs) p ≡ true
-mem_of_filterb f xs p hm hf = mem_of_filterb_gen eq_pair eq_pair_true eq_pair_refl f xs p hm hf
+mem_of_filterb f xs p hm hf = mem_of_filterb_gen eq_pair eq_pair_true f xs p hm hf
 
 pub filterb_length_mono : (f g : (ℕ × ℕ) → Bool) (xs : List (ℕ × ℕ))
   → ((x : ℕ × ℕ) → mem_pair xs x ≡ true → f x ≡ true → g x ≡ true)
