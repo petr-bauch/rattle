@@ -1,0 +1,173 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Constant-time conditional swap of two equal-length `u64` slices using XOR masking.
+-- Also defines a leaky variant (early branch on `choice == 0`) for the negative test.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌
+from RattleAssembly.Body use
+    Argument, Body, IsValid, Left, array, by_value, passed, unique_slice, unsigned
+from RattleAssembly.Calls use
+    Entry, IsEntry, IsExit, area_at, areas_of, element, registers_at, rights_to
+from RattleAssembly.Machine use Instruction
+from RattleAssembly.Notation use
+    above_or_equal, and, cmp, equal, imm, inc, indexed, jcc, jmp, label, mem, mov, neg, r10, r11,
+    r8, r9, rax, rcx, rdi, rdx, reg, ret, rsi, size64, store, xor
+from RattleAssembly.Operands use width64
+from RattleAssembly.Operations use scalar
+use RattleAssembly.Scalar as S
+from RattleAssembly.ConstantTime use
+    LeakageEvent, RunsWithLeakage, Trace, ev_branch, ev_jump, ev_load, ev_op, ev_ret, ev_store
+from native.Bool use eqb
+from native.List use get_or, length
+from std.Bool use cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Option use none
+from std.Path use ◌≡◌
+
+-- ## Specification
+
+abbrev pub at64 : List ℕ → ℕ → ℕ
+at64 xs i = get_or xs i 0
+
+abbrev pub IsSwapped :
+    (a_old b_old : List ℕ) (choice : ℕ) (a_new b_new : List ℕ) → Type 0
+IsSwapped a_old b_old choice a_new b_new =
+    (i : ℕ) → i < length a_old
+    → (at64 a_new i ≡ cond (eqb choice 1) (at64 b_old i) (at64 a_old i))
+      × (at64 b_new i ≡ cond (eqb choice 1) (at64 a_old i) (at64 b_old i))
+
+-- ## Labels & assembly code
+
+abbrev pub loop_head : ℕ
+loop_head = 0
+
+abbrev pub done_lbl : ℕ
+done_lbl = 1
+
+-- ABI: `a` in (rdi, rsi), `b` in (rdx, rcx), `choice` in r8.
+-- Uses only caller-saved registers: rax (index), r9 (mask), r10 (a[i]), rcx (b[i]), r11 (delta).
+-- Note: `rcx` holds `b.len()`, which equals `a.len()` (in `rsi`), so it is free as a scratch register.
+abbrev pub code : List Instruction
+code =
+    mov r9 (reg r8)
+    ∷ neg r9
+    ∷ mov rax (imm 0)
+    ∷ label loop_head
+    ∷ cmp rax (reg rsi)
+    ∷ jcc above_or_equal done_lbl
+    ∷ mov r10 (mem (indexed rdi rax size64 0))
+    ∷ mov rcx (mem (indexed rdx rax size64 0))
+    ∷ mov r11 (reg rcx)
+    ∷ xor r11 (reg r10)
+    ∷ and r11 (reg r9)
+    ∷ xor r10 (reg r11)
+    ∷ xor rcx (reg r11)
+    ∷ store size64 (indexed rdi rax size64 0) r10
+    ∷ store size64 (indexed rdx rax size64 0) rcx
+    ∷ inc rax
+    ∷ jmp loop_head
+    ∷ label done_lbl
+    ∷ ret
+    ∷ []
+
+-- Leaky variant: branches on secret `choice == 0` to skip the loop early.
+abbrev pub leaky_code : List Instruction
+leaky_code =
+    cmp r8 (imm 0)
+    ∷ jcc equal done_lbl
+    ∷ code
+
+-- ## Expected exact leakage trace & instruction count (public inputs only!)
+
+abbrev pub prologue_trace : Trace
+prologue_trace =
+    [ ev_op (scalar (S.move size64 r9 (reg r8)))
+    , ev_op (scalar (S.unary S.negate width64 r9))
+    , ev_op (scalar (S.move size64 rax (imm 0)))
+    ]
+
+abbrev pub iter_trace : (a_base b_base i : ℕ) → Trace
+iter_trace a_base b_base i =
+    [ ev_op (scalar (S.binary S.compare width64 rax (reg rsi)))
+    , ev_branch false done_lbl
+    , ev_op (scalar (S.move size64 r10 (mem (indexed rdi rax size64 0))))
+    , ev_load (a_base + 8 * i) 8
+    , ev_op (scalar (S.move size64 rcx (mem (indexed rdx rax size64 0))))
+    , ev_load (b_base + 8 * i) 8
+    , ev_op (scalar (S.move size64 r11 (reg rcx)))
+    , ev_op (scalar (S.binary S.xor_bits width64 r11 (reg r10)))
+    , ev_op (scalar (S.binary S.and_bits width64 r11 (reg r9)))
+    , ev_op (scalar (S.binary S.xor_bits width64 r10 (reg r11)))
+    , ev_op (scalar (S.binary S.xor_bits width64 rcx (reg r11)))
+    , ev_op (scalar (S.put size64 (indexed rdi rax size64 0) r10))
+    , ev_store (a_base + 8 * i) 8
+    , ev_op (scalar (S.put size64 (indexed rdx rax size64 0) rcx))
+    , ev_store (b_base + 8 * i) 8
+    , ev_op (scalar (S.unary S.increment width64 rax))
+    , ev_jump loop_head
+    ]
+
+abbrev pub loop_trace : (a_base b_base i left : ℕ) → Trace
+loop_trace _ _ _ zero = []
+loop_trace a_base b_base i (suc left) =
+    iter_trace a_base b_base i ++ loop_trace a_base b_base (i + 1) left
+
+abbrev pub epilogue_trace : Trace
+epilogue_trace =
+    [ ev_op (scalar (S.binary S.compare width64 rax (reg rsi)))
+    , ev_branch true done_lbl
+    , ev_ret
+    ]
+
+abbrev pub expected_trace : (a_base b_base len : ℕ) → Trace
+expected_trace a_base b_base len =
+    prologue_trace ++ loop_trace a_base b_base 0 len ++ epilogue_trace
+
+abbrev pub expected_steps : (len : ℕ) → ℕ
+expected_steps len = 13 * len + 6
+
+-- ## Call encoding & Claims
+
+abbrev pub cswap_args : (a b : List ℕ) (choice : ℕ) → List Argument
+cswap_args a b choice =
+    [ unique_slice (unsigned size64) a
+    , unique_slice (unsigned size64) b
+    , by_value (unsigned size64) choice
+    ]
+
+abbrev pub cswap_left : (a b : List ℕ) (choice : ℕ) → Left (cswap_args a b choice)
+cswap_left a b choice =
+    (cond (eqb choice 1) b a, (cond (eqb choice 1) a b, tt))
+
+-- `Claims` predicate parameterized by the code, expected trace, and expected step count.
+abbrev pub HasCtSwapGuarantee :
+    (target_code : List Instruction)
+    → (trace_fn : (a_base b_base len : ℕ) → Trace)
+    → (steps_fn : (len : ℕ) → ℕ)
+    → Type 0
+HasCtSwapGuarantee target_code trace_fn steps_fn =
+    (a b : List ℕ) (choice : ℕ)
+    → length a ≡ length b
+    → ((choice ≡ 0) ⊎ (choice ≡ 1))
+    → (entry : Entry)
+    → let args = cswap_args a b choice in
+      let call = passed args (cswap_left a b choice) in
+      let areas = areas_of entry call 0 in
+      IsValid (array (unsigned size64) (length a)) a
+      → IsValid (array (unsigned size64) (length b)) b
+      → IsEntry entry call
+      → RunsWithLeakage target_code (rights_to areas)
+          (λ s m. IsExit entry call none s λ k. element (area_at areas k) m)
+          target_code (registers_at entry) entry.memory
+          (trace_fn (entry.general rdi) (entry.general rdx) (length a))
+          (steps_fn (length a))
+
+-- Bare `abbrev pub` `Claims` (no record wrapper) exercises the `Body.Claims`
+-- `symbols_reached` fix in `antt-elab` on full `bazel build`.
+abbrev pub cswap_claims : Type 0
+cswap_claims = HasCtSwapGuarantee code expected_trace expected_steps
+
+abbrev pub body : Body
+body = record { code = code; Claims = cswap_claims }

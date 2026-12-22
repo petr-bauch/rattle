@@ -26,7 +26,7 @@ asm fn add_scaled(to: &mut [u32], from: &[u32], scale: u32)
 
 1. Write the code in the braces after `for`, as `machine_code [ add rcx r8, vpaddw ymm1 ymm2 (at rdi 32), ret ]`, and name what it uses in `ghost { from RattleAssembly.Mnemonics use … };`. A proof calls it `assembly.f-body`. Or write a `Body` in `specs/`, as an `abbrev`, where `Notation` takes sizes and numbers as arguments. The destination comes first. Its `Claims` is anything else that the crate has to prove of the code, or `Unit`.
 2. Prove the reference, like any function.
-3. Prove `Implements`, as `f-asm-by_hand`: name the answer, show that the contract allows it and no other, and run the code. It takes `this-call`, the parameters, their `AreValid` and the `requires`.
+3. Prove `Implements`, as `f-asm-by_hand`: name the answer, show that the contract allows it and no other, and run the code. It takes `this-call`, the parameters, their `AreValid` and the `requires`. If `Claims` is not `Unit`, also provide `pub f-claims-by_hand {𝓁} : assembly.f-claims {𝓁}` (including the `{𝓁}` level parameter).
 
 `begin` and `run` compute what is left to show up to the next label:
 
@@ -74,7 +74,7 @@ The code has to restore `rbx`, `rbp`, `rsp` and `r12` to `r15`. Its frame is the
 - An instruction may lack some forms, mostly on 8, 16 or 32 bits, such as `cmp al (imm 10)`, `test al al`, `mov al (at rdi 0)`, `movsx eax al` and `lea eax (at rdi 1)`. The error says which instruction has none.
 - AVX-512 works on 512 bits only. A mask can select lanes of a register, but not of memory.
 - `../reordering` assumes that every function has MIR, so its corollary doesn't apply to a verdict with an `asm fn`.
-- Nothing defines constant time yet.
+- `ConstantTime` and `Proofs/ConstantTime` define architectural leakage traces, a fixed-latency opcode whitelist, exact instruction counting (`RunsWithLeakage`), determinism, and soundness (`wl_sound`) over this machine model. Microarchitectural side channels remain outside `x86-model/x86-user/docs/CLAIM.md`.
 
 ## Reading order
 

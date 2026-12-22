@@ -4,7 +4,8 @@
 -- Taking vectors apart and putting them together.
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
-from RattleAssembly.State use Size, bits, bytes, joined, lane, size8
+from RattleAssembly.State use Registers, Size, bits, bytes, joined, lane, set_vector, size8
+from std.Logic use ◌≢◌
 from native.Nat use
     add-mul-div_left, add-mul-mod_self_left, div-div-eq-div-mul, div-eq_of_lt, mod-add-div,
     mod-eq_of_lt, mod-lt, mod-mod, mul-add, mul-le-mul_left, one-le-pow, pow-add
@@ -118,3 +119,19 @@ joined-bytes s (suc count) f =
     let scale : 8 * (bytes s * count) ≡ bits s * count = omega in
     rw (split, joined-add size8 (bytes s * count) (bytes s) f, joined-bytes s count f, scale,
       mod-eq_of_lt (joined-lt size8 (bytes s) λ k. f (bytes s * count + k)))
+
+-- Vector register updates.
+
+pub lane-set_vector-same : (size : Size) (r k count : ℕ) (f : ℕ → ℕ) (s : Registers)
+    → k < count
+    → lane size k ((set_vector r (joined size count f) s).vector r) ≡ f k % 2 ^ bits size
+lane-set_vector-same size r k count f s hk =
+    let eq : (set_vector r (joined size count f) s).vector r ≡ joined size count f = grind_qf in
+    ap (lane size k) eq ∙ lane-joined size k count f hk
+
+pub lane-set_vector-other : (size : Size) (r r' k v : ℕ) (s : Registers)
+    → r' ≢ r
+    → lane size k ((set_vector r v s).vector r') ≡ lane size k (s.vector r')
+lane-set_vector-other size r r' k v s hne =
+    let eq : (set_vector r v s).vector r' ≡ s.vector r' = grind_qf in
+    ap (lane size k) eq

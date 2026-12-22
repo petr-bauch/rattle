@@ -2,6 +2,7 @@
 -- SPDX-License-Identifier: Apache-2.0
 
 -- About numbers.
+pub mod Bits
 pub mod Elementary
 pub mod Floats
 pub mod Integers

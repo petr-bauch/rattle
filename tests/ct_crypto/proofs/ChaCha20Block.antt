@@ -1,0 +1,823 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Combined proof for full ChaCha20 block (RFC 8439 §2.3) in 128-bit AVX2 assembly:
+--   1. Constant-time leakage trace + exact step count (516) under `RunsWithLeakage`.
+--   2. Functional correctness (`Implements`) derived directly via `wl_sound`.
+
+from Prim.Native.Nat use bit_or, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleAssembly.Body use Argument, Implements, IsValid, array, passed, shared, unique, unsigned
+from RattleAssembly.Calls use
+    Entry, IsEntry, IsExit, Passed, area_at, areas_of, element, found_in, registers_at, rights_to,
+    saved
+from RattleAssembly.Machine use Instruction
+from Rattle.core.specs.Lemmas.Numbers.Bits use rotl_eq_or_shifts, rotl_spec_lt
+from RattleAssembly.ConstantTime use RunsWithLeakage, Trace, ev_load, ev_store
+from RattleAssembly.Proofs.ConstantTime use WlBlock, WlFrom, wl_begin, wl_run, wl_sound
+from RattleAssembly.Proofs.Lanes use lane-joined, lane-lt, lane-set_vector-other, lane-set_vector-same
+from RattleAssembly.Proofs.Running use Contents, Job, job, stored, stored-at, stored-other, with_area, within
+from RattleAssembly.State use Registers, Size, bytes, joined, lane, rax, rdi, rsi, set_vector, size32
+from Rattle.ct_crypto.specs.ChaCha20 use add32, qr_step, rotl32
+from Rattle.ct_crypto.specs.ChaCha20Block use
+    add_states, add_states_at, chacha20_block_list, chacha_block_args, chacha_block_claims, code,
+    col_round, diag_round, done_lbl, double_round, double_rounds, epilogue_trace, expected_steps,
+    expected_trace, get16, iter_trace, loop_head, repeat_trace, round_ops, shift_ops, unshift_ops,
+    vadd_mem, vec_instrs, vec_trace, vload, vstore
+from native.Bits use bit_xor-lt-two-pow, mul-two-pow-bit_or
+from native.Bool use eqb, leb, ltb, ltb-eq-true_iff
+from native.List use ext_get_or, get_or, length
+from native.Nat use add-mul, add_comm, mod-mod, mul_assoc, pow-add
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## 1. Arithmetic lemmas: rotation via `(x << k) | (x >> (32 - k))`
+
+pub rotl32_eq_or_shifts : (x k : ℕ) → x < 2 ^ 32 → 0 < k → k < 32
+    → bit_or ((x * 2 ^ k) % 2 ^ 32) (x / 2 ^ (32 - k)) ≡ rotl32 x k
+rotl32_eq_or_shifts x k hx hk1 hk2 = rotl_eq_or_shifts 32 x k hx hk1 hk2
+
+add32_lt : (x y : ℕ) → add32 x y < 2 ^ 32
+add32_lt _ _ = omega
+
+rotl32_lt : (x k : ℕ) → x < 2 ^ 32 → 0 < k → k < 32 → rotl32 x k < 2 ^ 32
+rotl32_lt x k hx hk1 hk2 = rotl_spec_lt 32 x k hx hk1 hk2
+
+lane_qr_eq : (a b c d : ℕ) → a < 2 ^ 32 → b < 2 ^ 32 → c < 2 ^ 32 → d < 2 ^ 32
+    → let a1 = (a + b) % 2 ^ 32 in
+      let xd1 = bit_xor d a1 % 2 ^ 32 in
+      let d1 = bit_or ((xd1 * 2 ^ 16) % 2 ^ 32) (xd1 / 2 ^ 16) % 2 ^ 32 in
+      let c1 = (c + d1) % 2 ^ 32 in
+      let xb1 = bit_xor b c1 % 2 ^ 32 in
+      let b1 = bit_or ((xb1 * 2 ^ 12) % 2 ^ 32) (xb1 / 2 ^ 20) % 2 ^ 32 in
+      let a2 = (a1 + b1) % 2 ^ 32 in
+      let xd2 = bit_xor d1 a2 % 2 ^ 32 in
+      let d2 = bit_or ((xd2 * 2 ^ 8) % 2 ^ 32) (xd2 / 2 ^ 24) % 2 ^ 32 in
+      let c2 = (c1 + d2) % 2 ^ 32 in
+      let xb2 = bit_xor b1 c2 % 2 ^ 32 in
+      let b2 = bit_or ((xb2 * 2 ^ 7) % 2 ^ 32) (xb2 / 2 ^ 25) % 2 ^ 32 in
+      (a2, b2, c2, d2) ≡ qr_step a b c d
+lane_qr_eq a b c d ha hb hc hd =
+    let a1 = add32 a b in
+    let ha1 : a1 < 2 ^ 32 = add32_lt a b in
+    let xd1 = bit_xor d a1 in
+    let hxd1 : xd1 < 2 ^ 32 = bit_xor-lt-two-pow 32 d a1 hd ha1 in
+    let mxd1 : xd1 % 2 ^ 32 ≡ xd1 = omega in
+    let d1 = rotl32 xd1 16 in
+    let hd1 : d1 < 2 ^ 32 = rotl32_lt xd1 16 hxd1 omega omega in
+    let rd1 : bit_or ((xd1 * 2 ^ 16) % 2 ^ 32) (xd1 / 2 ^ 16) % 2 ^ 32 ≡ d1 =
+      ap (λ z. z % 2 ^ 32) (rotl32_eq_or_shifts xd1 16 hxd1 omega omega) ∙ omega in
+    let c1 = add32 c d1 in
+    let hc1 : c1 < 2 ^ 32 = add32_lt c d1 in
+    let xb1 = bit_xor b c1 in
+    let hxb1 : xb1 < 2 ^ 32 = bit_xor-lt-two-pow 32 b c1 hb hc1 in
+    let mxb1 : xb1 % 2 ^ 32 ≡ xb1 = omega in
+    let b1 = rotl32 xb1 12 in
+    let hb1 : b1 < 2 ^ 32 = rotl32_lt xb1 12 hxb1 omega omega in
+    let rb1 : bit_or ((xb1 * 2 ^ 12) % 2 ^ 32) (xb1 / 2 ^ 20) % 2 ^ 32 ≡ b1 =
+      ap (λ z. z % 2 ^ 32) (rotl32_eq_or_shifts xb1 12 hxb1 omega omega) ∙ omega in
+    let a2 = add32 a1 b1 in
+    let ha2 : a2 < 2 ^ 32 = add32_lt a1 b1 in
+    let xd2 = bit_xor d1 a2 in
+    let hxd2 : xd2 < 2 ^ 32 = bit_xor-lt-two-pow 32 d1 a2 hd1 ha2 in
+    let mxd2 : xd2 % 2 ^ 32 ≡ xd2 = omega in
+    let d2 = rotl32 xd2 8 in
+    let hd2 : d2 < 2 ^ 32 = rotl32_lt xd2 8 hxd2 omega omega in
+    let rd2 : bit_or ((xd2 * 2 ^ 8) % 2 ^ 32) (xd2 / 2 ^ 24) % 2 ^ 32 ≡ d2 =
+      ap (λ z. z % 2 ^ 32) (rotl32_eq_or_shifts xd2 8 hxd2 omega omega) ∙ omega in
+    let c2 = add32 c1 d2 in
+    let hc2 : c2 < 2 ^ 32 = add32_lt c1 d2 in
+    let xb2 = bit_xor b1 c2 in
+    let hxb2 : xb2 < 2 ^ 32 = bit_xor-lt-two-pow 32 b1 c2 hb1 hc2 in
+    let mxb2 : xb2 % 2 ^ 32 ≡ xb2 = omega in
+    let b2 = rotl32 xb2 7 in
+    let hb2 : b2 < 2 ^ 32 = rotl32_lt xb2 7 hxb2 omega omega in
+    let rb2 : bit_or ((xb2 * 2 ^ 7) % 2 ^ 32) (xb2 / 2 ^ 25) % 2 ^ 32 ≡ b2 =
+      ap (λ z. z % 2 ^ 32) (rotl32_eq_or_shifts xb2 7 hxb2 omega omega) ∙ omega in
+    rw (mxd1, rd1, mxb1, rb1, mxd2, rd2, mxb2, rb2) refl
+
+-- ## 2. Vector row representation & round/shift helpers
+
+abbrev HasRows : Registers → List ℕ → Type 0
+HasRows s st =
+    (r k : ℕ) → r < 4 → k < 4 → lane size32 k (s.vector r) ≡ get16 st (4 * r + k)
+
+qr_valid : (a b c d : ℕ) → a < 2 ^ 32 → b < 2 ^ 32 → c < 2 ^ 32 → d < 2 ^ 32
+    → let q = qr_step a b c d in
+      (q.0 < 2 ^ 32) × (q.1 < 2 ^ 32) × (q.2 < 2 ^ 32) × (q.3 < 2 ^ 32)
+qr_valid a b c d ha hb hc hd =
+    let a1 = add32 a b in
+    let ha1 = add32_lt a b in
+    let d1 = rotl32 (bit_xor d a1) 16 in
+    let hd1 = rotl32_lt _ 16 (bit_xor-lt-two-pow 32 d a1 hd ha1) omega omega in
+    let c1 = add32 c d1 in
+    let hc1 = add32_lt c d1 in
+    let b1 = rotl32 (bit_xor b c1) 12 in
+    let hb1 = rotl32_lt _ 12 (bit_xor-lt-two-pow 32 b c1 hb hc1) omega omega in
+    let a2 = add32 a1 b1 in
+    let ha2 = add32_lt a1 b1 in
+    let d2 = rotl32 (bit_xor d1 a2) 8 in
+    let hd2 = rotl32_lt _ 8 (bit_xor-lt-two-pow 32 d1 a2 hd1 ha2) omega omega in
+    let c2 = add32 c1 d2 in
+    let hc2 = add32_lt c1 d2 in
+    let b2 = rotl32 (bit_xor b1 c2) 7 in
+    let hb2 = rotl32_lt _ 7 (bit_xor-lt-two-pow 32 b1 c2 hb1 hc2) omega omega in
+    (ha2, hb2, hc2, hd2)
+
+round_valid : (st : List ℕ) → ((i : ℕ) → i < 16 → get16 st i < 2 ^ 32)
+    → (i : ℕ) → i < 16 → get16 (col_round st) i < 2 ^ 32
+round_valid st hv i hi =
+    let q0 = qr_valid _ _ _ _ (hv 0 omega) (hv 4 omega) (hv 8 omega) (hv 12 omega) in
+    let q1 = qr_valid _ _ _ _ (hv 1 omega) (hv 5 omega) (hv 9 omega) (hv 13 omega) in
+    let q2 = qr_valid _ _ _ _ (hv 2 omega) (hv 6 omega) (hv 10 omega) (hv 14 omega) in
+    let q3 = qr_valid _ _ _ _ (hv 3 omega) (hv 7 omega) (hv 11 omega) (hv 15 omega) in
+    grind_qf (q0, q1, q2, q3)
+
+diag_valid : (st : List ℕ) → ((i : ℕ) → i < 16 → get16 st i < 2 ^ 32)
+    → (i : ℕ) → i < 16 → get16 (diag_round st) i < 2 ^ 32
+diag_valid st hv i hi =
+    let q0 = qr_valid _ _ _ _ (hv 0 omega) (hv 5 omega) (hv 10 omega) (hv 15 omega) in
+    let q1 = qr_valid _ _ _ _ (hv 1 omega) (hv 6 omega) (hv 11 omega) (hv 12 omega) in
+    let q2 = qr_valid _ _ _ _ (hv 2 omega) (hv 7 omega) (hv 8 omega) (hv 13 omega) in
+    let q3 = qr_valid _ _ _ _ (hv 3 omega) (hv 4 omega) (hv 9 omega) (hv 14 omega) in
+    grind_qf (q0, q1, q2, q3)
+
+double_rounds_valid : (n : ℕ) (st : List ℕ)
+    → ((i : ℕ) → i < 16 → get16 st i < 2 ^ 32)
+    → (i : ℕ) → i < 16 → get16 (double_rounds n st) i < 2 ^ 32
+double_rounds_valid zero st hv = hv
+double_rounds_valid (suc n) st hv =
+    diag_valid (col_round (double_rounds n st))
+      (round_valid (double_rounds n st) (double_rounds_valid n st hv))
+
+double_rounds_len : (n : ℕ) (st : List ℕ) → length st ≡ 16 → length (double_rounds n st) ≡ 16
+double_rounds_len zero _ h = h
+double_rounds_len (suc n) _ _ = refl
+
+block_valid : (st : List ℕ) → IsValid (array (unsigned size32) 16) (chacha20_block_list st)
+block_valid st =
+    (refl, λ i hi.
+      let cases : (i < 4) ⊎ ((4 ≤ i × i < 8) ⊎ ((8 ≤ i × i < 12) ⊎ (12 ≤ i × i < 16))) = omega in
+      elim cases [
+        | inl h0 ↦
+            let sub : (i ≡ 0) ⊎ ((i ≡ 1) ⊎ ((i ≡ 2) ⊎ (i ≡ 3))) = omega in
+            elim sub [ inl e ↦ rw e (add32_lt _ _) | inr (inl e) ↦ rw e (add32_lt _ _) | inr (inr (inl e)) ↦ rw e (add32_lt _ _) | inr (inr (inr e)) ↦ rw e (add32_lt _ _) ]
+        | inr (inl h1) ↦
+            let sub : (i ≡ 4) ⊎ ((i ≡ 5) ⊎ ((i ≡ 6) ⊎ (i ≡ 7))) = omega in
+            elim sub [ inl e ↦ rw e (add32_lt _ _) | inr (inl e) ↦ rw e (add32_lt _ _) | inr (inr (inl e)) ↦ rw e (add32_lt _ _) | inr (inr (inr e)) ↦ rw e (add32_lt _ _) ]
+        | inr (inr (inl h2)) ↦
+            let sub : (i ≡ 8) ⊎ ((i ≡ 9) ⊎ ((i ≡ 10) ⊎ (i ≡ 11))) = omega in
+            elim sub [ inl e ↦ rw e (add32_lt _ _) | inr (inl e) ↦ rw e (add32_lt _ _) | inr (inr (inl e)) ↦ rw e (add32_lt _ _) | inr (inr (inr e)) ↦ rw e (add32_lt _ _) ]
+        | inr (inr (inr h3)) ↦
+            let sub : (i ≡ 12) ⊎ ((i ≡ 13) ⊎ ((i ≡ 14) ⊎ (i ≡ 15))) = omega in
+            elim sub [ inl e ↦ rw e (add32_lt _ _) | inr (inl e) ↦ rw e (add32_lt _ _) | inr (inr (inl e)) ↦ rw e (add32_lt _ _) | inr (inr (inr e)) ↦ rw e (add32_lt _ _) ]
+      ])
+
+-- Vector register update helpers
+abbrev v_add : ℕ → ℕ → ℕ → Registers → Registers
+v_add dst a b s =
+    set_vector dst (joined size32 4 λ k. lane size32 k (s.vector a) + lane size32 k (s.vector b)) s
+
+abbrev v_xor : ℕ → ℕ → ℕ → Registers → Registers
+v_xor dst a b s =
+    set_vector dst (joined size32 4 λ k. bit_xor (lane size32 k (s.vector a)) (lane size32 k (s.vector b))) s
+
+abbrev v_or : ℕ → ℕ → ℕ → Registers → Registers
+v_or dst a b s =
+    set_vector dst (joined size32 4 λ k. bit_or (lane size32 k (s.vector a)) (lane size32 k (s.vector b))) s
+
+abbrev v_shl : ℕ → ℕ → ℕ → Registers → Registers
+v_shl dst src cnt s =
+    set_vector dst (joined size32 4 λ k. (lane size32 k (s.vector src) * 2 ^ cnt) % 2 ^ 32) s
+
+abbrev v_shr : ℕ → ℕ → ℕ → Registers → Registers
+v_shr dst src cnt s =
+    set_vector dst (joined size32 4 λ k. lane size32 k (s.vector src) / 2 ^ cnt) s
+
+abbrev v_shuf : ℕ → ℕ → ℕ → Registers → Registers
+v_shuf dst src order s =
+    set_vector dst (joined size32 4 λ k. lane size32 (k / 4 * 4 + order / 4 ^ (k % 4) % 4) (s.vector src)) s
+
+-- Helper: `lane size32 k` of a `set_vector` onto the same register computes the function mod 2^32.
+lane_sv_same : (r k : ℕ) (f : ℕ → ℕ) (s : Registers) → k < 4
+    → lane size32 k ((set_vector r (joined size32 4 f) s).vector r) ≡ f k % 2 ^ 32
+lane_sv_same r k f s hk = lane-set_vector-same size32 r k 4 f s hk
+
+lane_sv_other : (r r' k v : ℕ) (s : Registers) → r' ≢ r
+    → lane size32 k ((set_vector r v s).vector r') ≡ lane size32 k (s.vector r')
+lane_sv_other r r' k v s hne = lane-set_vector-other size32 r r' k v s hne
+
+lane_vadd_other : (d a b r' k : ℕ) (s : Registers) → r' ≢ d
+    → lane size32 k ((v_add d a b s).vector r') ≡ lane size32 k (s.vector r')
+lane_vadd_other d a b r' k s hne = lane_sv_other d r' k _ s hne
+
+lane_vxor_other : (d a b r' k : ℕ) (s : Registers) → r' ≢ d
+    → lane size32 k ((v_xor d a b s).vector r') ≡ lane size32 k (s.vector r')
+lane_vxor_other d a b r' k s hne = lane_sv_other d r' k _ s hne
+
+lane_vor_other : (d a b r' k : ℕ) (s : Registers) → r' ≢ d
+    → lane size32 k ((v_or d a b s).vector r') ≡ lane size32 k (s.vector r')
+lane_vor_other d a b r' k s hne = lane_sv_other d r' k _ s hne
+
+lane_vshl_other : (d src cnt r' k : ℕ) (s : Registers) → r' ≢ d
+    → lane size32 k ((v_shl d src cnt s).vector r') ≡ lane size32 k (s.vector r')
+lane_vshl_other d src cnt r' k s hne = lane_sv_other d r' k _ s hne
+
+lane_vshr_other : (d src cnt r' k : ℕ) (s : Registers) → r' ≢ d
+    → lane size32 k ((v_shr d src cnt s).vector r') ≡ lane size32 k (s.vector r')
+lane_vshr_other d src cnt r' k s hne = lane_sv_other d r' k _ s hne
+
+lane_vshuf_other : (d src order r' k : ℕ) (s : Registers) → r' ≢ d
+    → lane size32 k ((v_shuf d src order s).vector r') ≡ lane size32 k (s.vector r')
+lane_vshuf_other d src order r' k s hne = lane_sv_other d r' k _ s hne
+
+-- After running `round_ops` on `s`, each lane `k < 4` contains `qr_step` of its input lanes.
+abbrev round_state : Registers → Registers
+round_state s =
+    v_or 1 4 1 (v_shr 1 1 25 (v_shl 4 1 7 (v_xor 1 1 2 (v_add 2 2 3
+    (v_or 3 4 3 (v_shr 3 3 24 (v_shl 4 3 8 (v_xor 3 3 0 (v_add 0 0 1
+    (v_or 1 4 1 (v_shr 1 1 20 (v_shl 4 1 12 (v_xor 1 1 2 (v_add 2 2 3
+    (v_or 3 4 3 (v_shr 3 3 16 (v_shl 4 3 16 (v_xor 3 3 0 (v_add 0 0 1 s)))))))))))))))))))
+
+round_state_lanes : (s : Registers) (k : ℕ) → k < 4
+    → let q = qr_step (lane size32 k (s.vector 0)) (lane size32 k (s.vector 1))
+                (lane size32 k (s.vector 2)) (lane size32 k (s.vector 3)) in
+      (lane size32 k ((round_state s).vector 0) ≡ q.0)
+      × (lane size32 k ((round_state s).vector 1) ≡ q.1)
+      × (lane size32 k ((round_state s).vector 2) ≡ q.2)
+      × (lane size32 k ((round_state s).vector 3) ≡ q.3)
+round_state_lanes s k hk =
+    let a = lane size32 k (s.vector 0) in
+    let b = lane size32 k (s.vector 1) in
+    let c = lane size32 k (s.vector 2) in
+    let d = lane size32 k (s.vector 3) in
+    let ha : a < 2 ^ 32 = lane-lt size32 k (s.vector 0) in
+    let hb : b < 2 ^ 32 = lane-lt size32 k (s.vector 1) in
+    let hc : c < 2 ^ 32 = lane-lt size32 k (s.vector 2) in
+    let hd : d < 2 ^ 32 = lane-lt size32 k (s.vector 3) in
+    let s1 = v_add 0 0 1 s in
+    let s2 = v_xor 3 3 0 s1 in
+    let s3 = v_shl 4 3 16 s2 in
+    let s4 = v_shr 3 3 16 s3 in
+    let s5 = v_or 3 4 3 s4 in
+    let s6 = v_add 2 2 3 s5 in
+    let s7 = v_xor 1 1 2 s6 in
+    let s8 = v_shl 4 1 12 s7 in
+    let s9 = v_shr 1 1 20 s8 in
+    let s10 = v_or 1 4 1 s9 in
+    let s11 = v_add 0 0 1 s10 in
+    let s12 = v_xor 3 3 0 s11 in
+    let s13 = v_shl 4 3 8 s12 in
+    let s14 = v_shr 3 3 24 s13 in
+    let s15 = v_or 3 4 3 s14 in
+    let s16 = v_add 2 2 3 s15 in
+    let s17 = v_xor 1 1 2 s16 in
+    let s18 = v_shl 4 1 7 s17 in
+    let s19 = v_shr 1 1 25 s18 in
+    let s20 = v_or 1 4 1 s19 in
+    let a1 = (a + b) % 2 ^ 32 in
+    let xd1 = bit_xor d a1 % 2 ^ 32 in
+    let d1 = bit_or ((xd1 * 2 ^ 16) % 2 ^ 32) (xd1 / 2 ^ 16) % 2 ^ 32 in
+    let c1 = (c + d1) % 2 ^ 32 in
+    let xb1 = bit_xor b c1 % 2 ^ 32 in
+    let b1 = bit_or ((xb1 * 2 ^ 12) % 2 ^ 32) (xb1 / 2 ^ 20) % 2 ^ 32 in
+    let a2 = (a1 + b1) % 2 ^ 32 in
+    let xd2 = bit_xor d1 a2 % 2 ^ 32 in
+    let d2 = bit_or ((xd2 * 2 ^ 8) % 2 ^ 32) (xd2 / 2 ^ 24) % 2 ^ 32 in
+    let c2 = (c1 + d2) % 2 ^ 32 in
+    let xb2 = bit_xor b1 c2 % 2 ^ 32 in
+    let b2 = bit_or ((xb2 * 2 ^ 7) % 2 ^ 32) (xb2 / 2 ^ 25) % 2 ^ 32 in
+    let l1_0 : lane size32 k (s1.vector 0) ≡ a1 = lane_sv_same 0 k _ s hk ∙ omega in
+    let l1_1 : lane size32 k (s1.vector 1) ≡ b = lane_vadd_other 0 0 1 1 k s (λ e. omega) in
+    let l1_2 : lane size32 k (s1.vector 2) ≡ c = lane_vadd_other 0 0 1 2 k s (λ e. omega) in
+    let l1_3 : lane size32 k (s1.vector 3) ≡ d = lane_vadd_other 0 0 1 3 k s (λ e. omega) in
+    let l2_3 : lane size32 k (s2.vector 3) ≡ xd1 = lane_sv_same 3 k _ s1 hk ∙ rw (l1_3, l1_0) omega in
+    let l3_4 : lane size32 k (s3.vector 4) ≡ (xd1 * 2 ^ 16) % 2 ^ 32 = lane_sv_same 4 k _ s2 hk ∙ rw l2_3 omega in
+    let l4_4 : lane size32 k (s4.vector 4) ≡ (xd1 * 2 ^ 16) % 2 ^ 32 = lane_vshr_other 3 3 16 4 k s3 (λ e. omega) ∙ l3_4 in
+    let l4_3 : lane size32 k (s4.vector 3) ≡ xd1 / 2 ^ 16 = lane_sv_same 3 k _ s3 hk ∙ rw (lane_vshl_other 4 3 16 3 k s2 (λ e. omega), l2_3) omega in
+    let l5_3 : lane size32 k (s5.vector 3) ≡ d1 = lane_sv_same 3 k _ s4 hk ∙ rw (l4_4, l4_3) omega in
+    let l5_0 : lane size32 k (s5.vector 0) ≡ a1 = lane_vor_other 3 4 3 0 k s4 (λ e. omega) ∙ lane_vshr_other 3 3 16 0 k s3 (λ e. omega) ∙ lane_vshl_other 4 3 16 0 k s2 (λ e. omega) ∙ lane_vxor_other 3 3 0 0 k s1 (λ e. omega) ∙ l1_0 in
+    let l5_1 : lane size32 k (s5.vector 1) ≡ b = lane_vor_other 3 4 3 1 k s4 (λ e. omega) ∙ lane_vshr_other 3 3 16 1 k s3 (λ e. omega) ∙ lane_vshl_other 4 3 16 1 k s2 (λ e. omega) ∙ lane_vxor_other 3 3 0 1 k s1 (λ e. omega) ∙ l1_1 in
+    let l5_2 : lane size32 k (s5.vector 2) ≡ c = lane_vor_other 3 4 3 2 k s4 (λ e. omega) ∙ lane_vshr_other 3 3 16 2 k s3 (λ e. omega) ∙ lane_vshl_other 4 3 16 2 k s2 (λ e. omega) ∙ lane_vxor_other 3 3 0 2 k s1 (λ e. omega) ∙ l1_2 in
+    let l6_2 : lane size32 k (s6.vector 2) ≡ c1 = lane_sv_same 2 k _ s5 hk ∙ rw (l5_2, l5_3) omega in
+    let l7_1 : lane size32 k (s7.vector 1) ≡ xb1 = lane_sv_same 1 k _ s6 hk ∙ rw (lane_vadd_other 2 2 3 1 k s5 (λ e. omega), l5_1, l6_2) omega in
+    let l8_4 : lane size32 k (s8.vector 4) ≡ (xb1 * 2 ^ 12) % 2 ^ 32 = lane_sv_same 4 k _ s7 hk ∙ rw l7_1 omega in
+    let l9_4 : lane size32 k (s9.vector 4) ≡ (xb1 * 2 ^ 12) % 2 ^ 32 = lane_vshr_other 1 1 20 4 k s8 (λ e. omega) ∙ l8_4 in
+    let l9_1 : lane size32 k (s9.vector 1) ≡ xb1 / 2 ^ 20 = lane_sv_same 1 k _ s8 hk ∙ rw (lane_vshl_other 4 1 12 1 k s7 (λ e. omega), l7_1) omega in
+    let l10_1 : lane size32 k (s10.vector 1) ≡ b1 = lane_sv_same 1 k _ s9 hk ∙ rw (l9_4, l9_1) omega in
+    let l10_0 : lane size32 k (s10.vector 0) ≡ a1 = lane_vor_other 1 4 1 0 k s9 (λ e. omega) ∙ lane_vshr_other 1 1 20 0 k s8 (λ e. omega) ∙ lane_vshl_other 4 1 12 0 k s7 (λ e. omega) ∙ lane_vxor_other 1 1 2 0 k s6 (λ e. omega) ∙ lane_vadd_other 2 2 3 0 k s5 (λ e. omega) ∙ l5_0 in
+    let l10_2 : lane size32 k (s10.vector 2) ≡ c1 = lane_vor_other 1 4 1 2 k s9 (λ e. omega) ∙ lane_vshr_other 1 1 20 2 k s8 (λ e. omega) ∙ lane_vshl_other 4 1 12 2 k s7 (λ e. omega) ∙ lane_vxor_other 1 1 2 2 k s6 (λ e. omega) ∙ l6_2 in
+    let l10_3 : lane size32 k (s10.vector 3) ≡ d1 = lane_vor_other 1 4 1 3 k s9 (λ e. omega) ∙ lane_vshr_other 1 1 20 3 k s8 (λ e. omega) ∙ lane_vshl_other 4 1 12 3 k s7 (λ e. omega) ∙ lane_vxor_other 1 1 2 3 k s6 (λ e. omega) ∙ lane_vadd_other 2 2 3 3 k s5 (λ e. omega) ∙ l5_3 in
+    let l11_0 : lane size32 k (s11.vector 0) ≡ a2 = lane_sv_same 0 k _ s10 hk ∙ rw (l10_0, l10_1) omega in
+    let l12_3 : lane size32 k (s12.vector 3) ≡ xd2 = lane_sv_same 3 k _ s11 hk ∙ rw (lane_vadd_other 0 0 1 3 k s10 (λ e. omega), l10_3, l11_0) omega in
+    let l13_4 : lane size32 k (s13.vector 4) ≡ (xd2 * 2 ^ 8) % 2 ^ 32 = lane_sv_same 4 k _ s12 hk ∙ rw l12_3 omega in
+    let l14_4 : lane size32 k (s14.vector 4) ≡ (xd2 * 2 ^ 8) % 2 ^ 32 = lane_vshr_other 3 3 24 4 k s13 (λ e. omega) ∙ l13_4 in
+    let l14_3 : lane size32 k (s14.vector 3) ≡ xd2 / 2 ^ 24 = lane_sv_same 3 k _ s13 hk ∙ rw (lane_vshl_other 4 3 8 3 k s12 (λ e. omega), l12_3) omega in
+    let l15_3 : lane size32 k (s15.vector 3) ≡ d2 = lane_sv_same 3 k _ s14 hk ∙ rw (l14_4, l14_3) omega in
+    let l15_0 : lane size32 k (s15.vector 0) ≡ a2 = lane_vor_other 3 4 3 0 k s14 (λ e. omega) ∙ lane_vshr_other 3 3 24 0 k s13 (λ e. omega) ∙ lane_vshl_other 4 3 8 0 k s12 (λ e. omega) ∙ lane_vxor_other 3 3 0 0 k s11 (λ e. omega) ∙ l11_0 in
+    let l15_1 : lane size32 k (s15.vector 1) ≡ b1 = lane_vor_other 3 4 3 1 k s14 (λ e. omega) ∙ lane_vshr_other 3 3 24 1 k s13 (λ e. omega) ∙ lane_vshl_other 4 3 8 1 k s12 (λ e. omega) ∙ lane_vxor_other 3 3 0 1 k s11 (λ e. omega) ∙ lane_vadd_other 0 0 1 1 k s10 (λ e. omega) ∙ l10_1 in
+    let l15_2 : lane size32 k (s15.vector 2) ≡ c1 = lane_vor_other 3 4 3 2 k s14 (λ e. omega) ∙ lane_vshr_other 3 3 24 2 k s13 (λ e. omega) ∙ lane_vshl_other 4 3 8 2 k s12 (λ e. omega) ∙ lane_vxor_other 3 3 0 2 k s11 (λ e. omega) ∙ lane_vadd_other 0 0 1 2 k s10 (λ e. omega) ∙ l10_2 in
+    let l16_2 : lane size32 k (s16.vector 2) ≡ c2 = lane_sv_same 2 k _ s15 hk ∙ rw (l15_2, l15_3) omega in
+    let l17_1 : lane size32 k (s17.vector 1) ≡ xb2 = lane_sv_same 1 k _ s16 hk ∙ rw (lane_vadd_other 2 2 3 1 k s15 (λ e. omega), l15_1, l16_2) omega in
+    let l18_4 : lane size32 k (s18.vector 4) ≡ (xb2 * 2 ^ 7) % 2 ^ 32 = lane_sv_same 4 k _ s17 hk ∙ rw l17_1 omega in
+    let l19_4 : lane size32 k (s19.vector 4) ≡ (xb2 * 2 ^ 7) % 2 ^ 32 = lane_vshr_other 1 1 25 4 k s18 (λ e. omega) ∙ l18_4 in
+    let l19_1 : lane size32 k (s19.vector 1) ≡ xb2 / 2 ^ 25 = lane_sv_same 1 k _ s18 hk ∙ rw (lane_vshl_other 4 1 7 1 k s17 (λ e. omega), l17_1) omega in
+    let l20_1 : lane size32 k (s20.vector 1) ≡ b2 = lane_sv_same 1 k _ s19 hk ∙ rw (l19_4, l19_1) omega in
+    let l20_0 : lane size32 k (s20.vector 0) ≡ a2 = lane_vor_other 1 4 1 0 k s19 (λ e. omega) ∙ lane_vshr_other 1 1 25 0 k s18 (λ e. omega) ∙ lane_vshl_other 4 1 7 0 k s17 (λ e. omega) ∙ lane_vxor_other 1 1 2 0 k s16 (λ e. omega) ∙ lane_vadd_other 2 2 3 0 k s15 (λ e. omega) ∙ l15_0 in
+    let l20_2 : lane size32 k (s20.vector 2) ≡ c2 = lane_vor_other 1 4 1 2 k s19 (λ e. omega) ∙ lane_vshr_other 1 1 25 2 k s18 (λ e. omega) ∙ lane_vshl_other 4 1 7 2 k s17 (λ e. omega) ∙ lane_vxor_other 1 1 2 2 k s16 (λ e. omega) ∙ l16_2 in
+    let l20_3 : lane size32 k (s20.vector 3) ≡ d2 = lane_vor_other 1 4 1 3 k s19 (λ e. omega) ∙ lane_vshr_other 1 1 25 3 k s18 (λ e. omega) ∙ lane_vshl_other 4 1 7 3 k s17 (λ e. omega) ∙ lane_vxor_other 1 1 2 3 k s16 (λ e. omega) ∙ lane_vadd_other 2 2 3 3 k s15 (λ e. omega) ∙ l15_3 in
+    let eq = lane_qr_eq a b c d ha hb hc hd in
+    (l20_0 ∙ ap (λ q. q.0) eq,
+      l20_1 ∙ ap (λ q. q.1) eq,
+      l20_2 ∙ ap (λ q. q.2) eq,
+      l20_3 ∙ ap (λ q. q.3) eq)
+
+abbrev shift_state : Registers → Registers
+shift_state s = v_shuf 3 3 0x93 (v_shuf 2 2 0x4e (v_shuf 1 1 0x39 s))
+
+abbrev unshift_state : Registers → Registers
+unshift_state s = v_shuf 3 3 0x39 (v_shuf 2 2 0x4e (v_shuf 1 1 0x93 s))
+
+abbrev double_round_state : Registers → Registers
+double_round_state s = unshift_state (round_state (shift_state (round_state s)))
+
+double_round_rows : (s : Registers) (cur : List ℕ) → HasRows s cur
+    → HasRows (double_round_state s) (double_round cur)
+double_round_rows s cur rows r k hr hk =
+    let s1 = round_state s in
+    let s2 = shift_state s1 in
+    let s3 = round_state s2 in
+    let s4 = unshift_state s3 in
+    let col_rows : HasRows s1 (col_round cur) = λ rr kk hrr hkk.
+      let ql = round_state_lanes s kk hkk in
+      let e0 = rows 0 kk omega hkk ∙ ap (get16 cur) omega in
+      let e1 = rows 1 kk omega hkk ∙ ap (get16 cur) omega in
+      let e2 = rows 2 kk omega hkk ∙ ap (get16 cur) omega in
+      let e3 = rows 3 kk omega hkk ∙ ap (get16 cur) omega in
+      let pq : qr_step (lane size32 kk (s.vector 0)) (lane size32 kk (s.vector 1)) (lane size32 kk (s.vector 2)) (lane size32 kk (s.vector 3))
+          ≡ qr_step (get16 cur kk) (get16 cur (4 + kk)) (get16 cur (8 + kk)) (get16 cur (12 + kk)) =
+        ap (λ x. qr_step x (lane size32 kk (s.vector 1)) (lane size32 kk (s.vector 2)) (lane size32 kk (s.vector 3))) e0
+        ∙ ap (λ x. qr_step (get16 cur kk) x (lane size32 kk (s.vector 2)) (lane size32 kk (s.vector 3))) e1
+        ∙ ap (λ x. qr_step (get16 cur kk) (get16 cur (4 + kk)) x (lane size32 kk (s.vector 3))) e2
+        ∙ ap (λ x. qr_step (get16 cur kk) (get16 cur (4 + kk)) (get16 cur (8 + kk)) x) e3 in
+      let rcases : (rr ≡ 0) ⊎ ((rr ≡ 1) ⊎ ((rr ≡ 2) ⊎ (rr ≡ 3))) = omega in
+      let kcases : (kk ≡ 0) ⊎ ((kk ≡ 1) ⊎ ((kk ≡ 2) ⊎ (kk ≡ 3))) = omega in
+      elim rcases [
+        | inl er0 ↦ rw er0 (ql.0 ∙ ap (λ (q : ℕ × ℕ × ℕ × ℕ). q.0) pq ∙ elim kcases [ inl ek ↦ rw ek refl | inr (inl ek) ↦ rw ek refl | inr (inr (inl ek)) ↦ rw ek refl | inr (inr (inr ek)) ↦ rw ek refl ])
+        | inr (inl er1) ↦ rw er1 (ql.1 ∙ ap (λ (q : ℕ × ℕ × ℕ × ℕ). q.1) pq ∙ elim kcases [ inl ek ↦ rw ek refl | inr (inl ek) ↦ rw ek refl | inr (inr (inl ek)) ↦ rw ek refl | inr (inr (inr ek)) ↦ rw ek refl ])
+        | inr (inr (inl er2)) ↦ rw er2 (ql.2 ∙ ap (λ (q : ℕ × ℕ × ℕ × ℕ). q.2) pq ∙ elim kcases [ inl ek ↦ rw ek refl | inr (inl ek) ↦ rw ek refl | inr (inr (inl ek)) ↦ rw ek refl | inr (inr (inr ek)) ↦ rw ek refl ])
+        | inr (inr (inr er3)) ↦ rw er3 (ql.3 ∙ ap (λ (q : ℕ × ℕ × ℕ × ℕ). q.3) pq ∙ elim kcases [ inl ek ↦ rw ek refl | inr (inl ek) ↦ rw ek refl | inr (inr (inl ek)) ↦ rw ek refl | inr (inr (inr ek)) ↦ rw ek refl ])
+      ] in
+    let s1a = v_shuf 1 1 0x39 s1 in
+    let s1b = v_shuf 2 2 0x4e s1a in
+    let s3a = v_shuf 1 1 0x93 s3 in
+    let s3b = v_shuf 2 2 0x4e s3a in
+    let sh_l0 : (kk : ℕ) → kk < 4 → lane size32 kk (s2.vector 0) ≡ lane size32 kk (s1.vector 0) = λ kk _.
+      lane_vshuf_other 3 3 0x93 0 kk s1b (λ e. omega) ∙ lane_vshuf_other 2 2 0x4e 0 kk s1a (λ e. omega) ∙ lane_vshuf_other 1 1 0x39 0 kk s1 (λ e. omega) in
+    let sh_l1 : (kk : ℕ) → kk < 4 → lane size32 kk (s2.vector 1) ≡ lane size32 ((kk + 1) % 4) (s1.vector 1) = λ kk hkk.
+      lane_vshuf_other 3 3 0x93 1 kk s1b (λ e. omega) ∙ lane_vshuf_other 2 2 0x4e 1 kk s1a (λ e. omega) ∙ lane_sv_same 1 kk _ s1 hkk ∙ (let kc : (kk ≡ 0) ⊎ ((kk ≡ 1) ⊎ ((kk ≡ 2) ⊎ (kk ≡ 3))) = omega in elim kc [ inl e ↦ rw e (omega (lane-lt size32 1 (s1.vector 1))) | inr (inl e) ↦ rw e (omega (lane-lt size32 2 (s1.vector 1))) | inr (inr (inl e)) ↦ rw e (omega (lane-lt size32 3 (s1.vector 1))) | inr (inr (inr e)) ↦ rw e (omega (lane-lt size32 0 (s1.vector 1))) ]) in
+    let sh_l2 : (kk : ℕ) → kk < 4 → lane size32 kk (s2.vector 2) ≡ lane size32 ((kk + 2) % 4) (s1.vector 2) = λ kk hkk.
+      lane_vshuf_other 3 3 0x93 2 kk s1b (λ e. omega) ∙ lane_sv_same 2 kk _ s1a hkk ∙ ap (λ x. x % 2 ^ 32) (lane_vshuf_other 1 1 0x39 2 _ s1 (λ e. omega)) ∙ (let kc : (kk ≡ 0) ⊎ ((kk ≡ 1) ⊎ ((kk ≡ 2) ⊎ (kk ≡ 3))) = omega in elim kc [ inl e ↦ rw e (omega (lane-lt size32 2 (s1.vector 2))) | inr (inl e) ↦ rw e (omega (lane-lt size32 3 (s1.vector 2))) | inr (inr (inl e)) ↦ rw e (omega (lane-lt size32 0 (s1.vector 2))) | inr (inr (inr e)) ↦ rw e (omega (lane-lt size32 1 (s1.vector 2))) ]) in
+    let sh_l3 : (kk : ℕ) → kk < 4 → lane size32 kk (s2.vector 3) ≡ lane size32 ((kk + 3) % 4) (s1.vector 3) = λ kk hkk.
+      lane_sv_same 3 kk _ s1b hkk ∙ ap (λ x. x % 2 ^ 32) (lane_vshuf_other 2 2 0x4e 3 _ s1a (λ e. omega) ∙ lane_vshuf_other 1 1 0x39 3 _ s1 (λ e. omega)) ∙ (let kc : (kk ≡ 0) ⊎ ((kk ≡ 1) ⊎ ((kk ≡ 2) ⊎ (kk ≡ 3))) = omega in elim kc [ inl e ↦ rw e (omega (lane-lt size32 3 (s1.vector 3))) | inr (inl e) ↦ rw e (omega (lane-lt size32 0 (s1.vector 3))) | inr (inr (inl e)) ↦ rw e (omega (lane-lt size32 1 (s1.vector 3))) | inr (inr (inr e)) ↦ rw e (omega (lane-lt size32 2 (s1.vector 3))) ]) in
+    let un_l0 : lane size32 k (s4.vector 0) ≡ lane size32 k (s3.vector 0) =
+      lane_vshuf_other 3 3 0x39 0 k s3b (λ e. omega) ∙ lane_vshuf_other 2 2 0x4e 0 k s3a (λ e. omega) ∙ lane_vshuf_other 1 1 0x93 0 k s3 (λ e. omega) in
+    let un_l1 : lane size32 k (s4.vector 1) ≡ lane size32 ((k + 3) % 4) (s3.vector 1) =
+      lane_vshuf_other 3 3 0x39 1 k s3b (λ e. omega) ∙ lane_vshuf_other 2 2 0x4e 1 k s3a (λ e. omega) ∙ lane_sv_same 1 k _ s3 hk ∙ (let kc : (k ≡ 0) ⊎ ((k ≡ 1) ⊎ ((k ≡ 2) ⊎ (k ≡ 3))) = omega in elim kc [ inl e ↦ rw e (omega (lane-lt size32 3 (s3.vector 1))) | inr (inl e) ↦ rw e (omega (lane-lt size32 0 (s3.vector 1))) | inr (inr (inl e)) ↦ rw e (omega (lane-lt size32 1 (s3.vector 1))) | inr (inr (inr e)) ↦ rw e (omega (lane-lt size32 2 (s3.vector 1))) ]) in
+    let un_l2 : lane size32 k (s4.vector 2) ≡ lane size32 ((k + 2) % 4) (s3.vector 2) =
+      lane_vshuf_other 3 3 0x39 2 k s3b (λ e. omega) ∙ lane_sv_same 2 k _ s3a hk ∙ ap (λ x. x % 2 ^ 32) (lane_vshuf_other 1 1 0x93 2 _ s3 (λ e. omega)) ∙ (let kc : (k ≡ 0) ⊎ ((k ≡ 1) ⊎ ((k ≡ 2) ⊎ (k ≡ 3))) = omega in elim kc [ inl e ↦ rw e (omega (lane-lt size32 2 (s3.vector 2))) | inr (inl e) ↦ rw e (omega (lane-lt size32 3 (s3.vector 2))) | inr (inr (inl e)) ↦ rw e (omega (lane-lt size32 0 (s3.vector 2))) | inr (inr (inr e)) ↦ rw e (omega (lane-lt size32 1 (s3.vector 2))) ]) in
+    let un_l3 : lane size32 k (s4.vector 3) ≡ lane size32 ((k + 1) % 4) (s3.vector 3) =
+      lane_sv_same 3 k _ s3b hk ∙ ap (λ x. x % 2 ^ 32) (lane_vshuf_other 2 2 0x4e 3 _ s3a (λ e. omega) ∙ lane_vshuf_other 1 1 0x93 3 _ s3 (λ e. omega)) ∙ (let kc : (k ≡ 0) ⊎ ((k ≡ 1) ⊎ ((k ≡ 2) ⊎ (k ≡ 3))) = omega in elim kc [ inl e ↦ rw e (omega (lane-lt size32 1 (s3.vector 3))) | inr (inl e) ↦ rw e (omega (lane-lt size32 2 (s3.vector 3))) | inr (inr (inl e)) ↦ rw e (omega (lane-lt size32 3 (s3.vector 3))) | inr (inr (inr e)) ↦ rw e (omega (lane-lt size32 0 (s3.vector 3))) ]) in
+    let dqr : (kk : ℕ) → kk < 4 →
+        let q = qr_step (get16 (col_round cur) kk)
+                  (get16 (col_round cur) (4 + (kk + 1) % 4))
+                  (get16 (col_round cur) (8 + (kk + 2) % 4))
+                  (get16 (col_round cur) (12 + (kk + 3) % 4)) in
+        (lane size32 kk (s3.vector 0) ≡ q.0)
+        × (lane size32 kk (s3.vector 1) ≡ q.1)
+        × (lane size32 kk (s3.vector 2) ≡ q.2)
+        × (lane size32 kk (s3.vector 3) ≡ q.3) = λ kk hkk.
+      let ql = round_state_lanes s2 kk hkk in
+      let e0 : lane size32 kk (s2.vector 0) ≡ get16 (col_round cur) kk =
+        sh_l0 kk hkk ∙ col_rows 0 kk omega hkk ∙ ap (get16 (col_round cur)) omega in
+      let e1 = sh_l1 kk hkk ∙ col_rows 1 ((kk + 1) % 4) omega omega in
+      let e2 = sh_l2 kk hkk ∙ col_rows 2 ((kk + 2) % 4) omega omega in
+      let e3 = sh_l3 kk hkk ∙ col_rows 3 ((kk + 3) % 4) omega omega in
+      let pq : qr_step (lane size32 kk (s2.vector 0)) (lane size32 kk (s2.vector 1)) (lane size32 kk (s2.vector 2)) (lane size32 kk (s2.vector 3))
+          ≡ qr_step (get16 (col_round cur) kk) (get16 (col_round cur) (4 + (kk + 1) % 4)) (get16 (col_round cur) (8 + (kk + 2) % 4)) (get16 (col_round cur) (12 + (kk + 3) % 4)) =
+        ap (λ x. qr_step x (lane size32 kk (s2.vector 1)) (lane size32 kk (s2.vector 2)) (lane size32 kk (s2.vector 3))) e0
+        ∙ ap (λ x. qr_step (get16 (col_round cur) kk) x (lane size32 kk (s2.vector 2)) (lane size32 kk (s2.vector 3))) e1
+        ∙ ap (λ x. qr_step (get16 (col_round cur) kk) (get16 (col_round cur) (4 + (kk + 1) % 4)) x (lane size32 kk (s2.vector 3))) e2
+        ∙ ap (λ x. qr_step (get16 (col_round cur) kk) (get16 (col_round cur) (4 + (kk + 1) % 4)) (get16 (col_round cur) (8 + (kk + 2) % 4)) x) e3 in
+      (ql.0 ∙ ap (λ q. q.0) pq, ql.1 ∙ ap (λ q. q.1) pq, ql.2 ∙ ap (λ q. q.2) pq, ql.3 ∙ ap (λ q. q.3) pq) in
+    let rcases : (r ≡ 0) ⊎ ((r ≡ 1) ⊎ ((r ≡ 2) ⊎ (r ≡ 3))) = omega in
+    let kcases : (k ≡ 0) ⊎ ((k ≡ 1) ⊎ ((k ≡ 2) ⊎ (k ≡ 3))) = omega in
+    elim rcases [
+      | inl er0 ↦ rw er0 (un_l0 ∙ elim kcases [
+          | inl ek0 ↦ rw ek0 (dqr 0 omega).0
+          | inr (inl ek1) ↦ rw ek1 (dqr 1 omega).0
+          | inr (inr (inl ek2)) ↦ rw ek2 (dqr 2 omega).0
+          | inr (inr (inr ek3)) ↦ rw ek3 (dqr 3 omega).0 ])
+      | inr (inl er1) ↦ rw er1 (un_l1 ∙ elim kcases [
+          | inl ek0 ↦ rw ek0 (dqr 3 omega).1
+          | inr (inl ek1) ↦ rw ek1 (dqr 0 omega).1
+          | inr (inr (inl ek2)) ↦ rw ek2 (dqr 1 omega).1
+          | inr (inr (inr ek3)) ↦ rw ek3 (dqr 2 omega).1 ])
+      | inr (inr (inl er2)) ↦ rw er2 (un_l2 ∙ elim kcases [
+          | inl ek0 ↦ rw ek0 (dqr 2 omega).2
+          | inr (inl ek1) ↦ rw ek1 (dqr 3 omega).2
+          | inr (inr (inl ek2)) ↦ rw ek2 (dqr 0 omega).2
+          | inr (inr (inr ek3)) ↦ rw ek3 (dqr 1 omega).2 ])
+      | inr (inr (inr er3)) ↦ rw er3 (un_l3 ∙ elim kcases [
+          | inl ek0 ↦ rw ek0 (dqr 1 omega).3
+          | inr (inl ek1) ↦ rw ek1 (dqr 2 omega).3
+          | inr (inr (inl ek2)) ↦ rw ek2 (dqr 3 omega).3
+          | inr (inr (inr ek3)) ↦ rw ek3 (dqr 0 omega).3 ])
+    ]
+
+-- ## 3. Stepping `vec_instrs` through `WlBlock`
+
+step_round_ops : (this : Job) (rest : List Instruction) (s : Registers) (c : Contents)
+    (rt : Trace) (rs : ℕ)
+    → WlBlock this rest (round_state s) c rt rs
+    → WlBlock this (vec_instrs round_ops ++ rest) s c (vec_trace round_ops ++ rt) (20 + rs)
+step_round_ops _ _ _ _ _ rs next =
+    (refl, _, 19 + rs, refl, omega,
+    (refl, _, 18 + rs, refl, omega,
+    (refl, _, 17 + rs, refl, omega,
+    (refl, _, 16 + rs, refl, omega,
+    (refl, _, 15 + rs, refl, omega,
+    (refl, _, 14 + rs, refl, omega,
+    (refl, _, 13 + rs, refl, omega,
+    (refl, _, 12 + rs, refl, omega,
+    (refl, _, 11 + rs, refl, omega,
+    (refl, _, 10 + rs, refl, omega,
+    (refl, _, 9 + rs, refl, omega,
+    (refl, _, 8 + rs, refl, omega,
+    (refl, _, 7 + rs, refl, omega,
+    (refl, _, 6 + rs, refl, omega,
+    (refl, _, 5 + rs, refl, omega,
+    (refl, _, 4 + rs, refl, omega,
+    (refl, _, 3 + rs, refl, omega,
+    (refl, _, 2 + rs, refl, omega,
+    (refl, _, 1 + rs, refl, omega,
+    (refl, _, rs, refl, omega, next))))))))))))))))))))
+
+step_shift_ops : (this : Job) (rest : List Instruction) (s : Registers) (c : Contents)
+    (rt : Trace) (rs : ℕ)
+    → WlBlock this rest (shift_state s) c rt rs
+    → WlBlock this (vec_instrs shift_ops ++ rest) s c (vec_trace shift_ops ++ rt) (3 + rs)
+step_shift_ops _ _ _ _ _ rs next =
+    (refl, _, 2 + rs, refl, omega,
+    (refl, _, 1 + rs, refl, omega,
+    (refl, _, rs, refl, omega, next)))
+
+step_unshift_ops : (this : Job) (rest : List Instruction) (s : Registers) (c : Contents)
+    (rt : Trace) (rs : ℕ)
+    → WlBlock this rest (unshift_state s) c rt rs
+    → WlBlock this (vec_instrs unshift_ops ++ rest) s c (vec_trace unshift_ops ++ rt) (3 + rs)
+step_unshift_ops _ _ _ _ _ rs next =
+    (refl, _, 2 + rs, refl, omega,
+    (refl, _, 1 + rs, refl, omega,
+    (refl, _, rs, refl, omega, next)))
+
+-- ## 4. Storing 4 rows into area 1
+
+stored4_at : (base v : ℕ) (f : ℕ → ℕ) (k : ℕ) → k < 4
+    → stored size32 base 4 v f (base + k) ≡ lane size32 k v
+stored4_at base v f k hk = stored-at size32 base 4 v f k hk
+
+stored4_other : (base v : ℕ) (f : ℕ → ℕ) (j : ℕ) → (j < base ⊎ base + 4 ≤ j)
+    → stored size32 base 4 v f j ≡ f j
+stored4_other base v f j hout = stored-other size32 base 4 v f j hout
+
+wa1_at : (base v : ℕ) (c : Contents) (k : ℕ) → k < 4
+    → with_area 1 (stored size32 base 4 v (c 1)) c 1 (base + k) ≡ lane size32 k v
+wa1_at base v c k hk = stored4_at base v (c 1) k hk
+
+wa1_other : (base v : ℕ) (c : Contents) (j : ℕ) → (j < base ⊎ base + 4 ≤ j)
+    → with_area 1 (stored size32 base 4 v (c 1)) c 1 j ≡ c 1 j
+wa1_other base v c j hout = stored4_other base v (c 1) j hout
+
+-- ## 5. Main proof for `chacha20_block`
+
+mod _ (st out : List ℕ)
+    (st_valid : IsValid (array (unsigned size32) 16) st)
+    (out_valid : IsValid (array (unsigned size32) 16) out)
+    where
+  abbrev args : List Argument
+  args = chacha_block_args st out
+
+  abbrev call : List Passed
+  call = passed args (chacha20_block_list st, tt)
+
+  mod _ (entry : Entry)
+      (st_fit : entry.general rdi + 64 < 2 ^ 64)
+      (out_fit : entry.general rsi + 64 < 2 ^ 64)
+      where
+    abbrev this : Job
+    this = job code call none entry
+
+    record Progress (i : ℕ) (s : Registers) (c : Contents) : Type 0 where
+      kept : saved s ≡ saved (registers_at entry)
+      rdi_eq : s.general rdi ≡ entry.general rdi
+      rsi_eq : s.general rsi ≡ entry.general rsi
+      rax_eq : s.general rax ≡ i
+      bound : i ≤ 10
+      rows : HasRows s (double_rounds i st)
+      src_ok : (j : ℕ) → j < 16 → c 0 j ≡ get16 st j
+
+    feedforward_and_store : (s : Registers) (c : Contents)
+        → Progress 10 s c
+        → WlFrom this done_lbl s c
+            [ RattleAssembly.ConstantTime.ev_op (RattleAssembly.Operations.vector (vadd_mem 0 0 rdi 0))
+            , ev_load (entry.general rdi) 16
+            , RattleAssembly.ConstantTime.ev_op (RattleAssembly.Operations.vector (vadd_mem 1 1 rdi 16))
+            , ev_load (entry.general rdi + 16) 16
+            , RattleAssembly.ConstantTime.ev_op (RattleAssembly.Operations.vector (vadd_mem 2 2 rdi 32))
+            , ev_load (entry.general rdi + 32) 16
+            , RattleAssembly.ConstantTime.ev_op (RattleAssembly.Operations.vector (vadd_mem 3 3 rdi 48))
+            , ev_load (entry.general rdi + 48) 16
+            , RattleAssembly.ConstantTime.ev_op (RattleAssembly.Operations.vector (vstore rsi 0 0))
+            , ev_store (entry.general rsi) 16
+            , RattleAssembly.ConstantTime.ev_op (RattleAssembly.Operations.vector (vstore rsi 16 1))
+            , ev_store (entry.general rsi + 16) 16
+            , RattleAssembly.ConstantTime.ev_op (RattleAssembly.Operations.vector (vstore rsi 32 2))
+            , ev_store (entry.general rsi + 32) 16
+            , RattleAssembly.ConstantTime.ev_op (RattleAssembly.Operations.vector (vstore rsi 48 3))
+            , ev_store (entry.general rsi + 48) 16
+            , RattleAssembly.ConstantTime.ev_ret
+            ]
+            9
+    feedforward_and_store s c now =
+        let final = double_rounds 10 st in
+        let a0 : (s.general rdi + 0 + 0) % 2 ^ 64 ≡ entry.general rdi = rw now.rdi_eq omega in
+        let a1 : (s.general rdi + 0 + 16) % 2 ^ 64 ≡ entry.general rdi + 16 = rw now.rdi_eq omega in
+        let a2 : (s.general rdi + 0 + 32) % 2 ^ 64 ≡ entry.general rdi + 32 = rw now.rdi_eq omega in
+        let a3 : (s.general rdi + 0 + 48) % 2 ^ 64 ≡ entry.general rdi + 48 = rw now.rdi_eq omega in
+        let b0 : (s.general rsi + 0 + 0) % 2 ^ 64 ≡ entry.general rsi = rw now.rsi_eq omega in
+        let b1 : (s.general rsi + 0 + 16) % 2 ^ 64 ≡ entry.general rsi + 16 = rw now.rsi_eq omega in
+        let b2 : (s.general rsi + 0 + 32) % 2 ^ 64 ≡ entry.general rsi + 32 = rw now.rsi_eq omega in
+        let b3 : (s.general rsi + 0 + 48) % 2 ^ 64 ≡ entry.general rsi + 48 = rw now.rsi_eq omega in
+        let row_eq0 : (kk : ℕ) → kk < 4
+            → lane size32 kk (joined size32 4 (λ k. lane size32 k (s.vector 0) + lane size32 k (joined size32 4 (λ j. c 0 (0 + j))))) ≡ add_states_at final st kk =
+          λ kk hkk.
+            let z_eq : 0 + kk ≡ kk = omega in
+            let m : get16 st (0 + kk) % 2 ^ 32 ≡ get16 st kk =
+              ap (λ n. get16 st n % 2 ^ 32) z_eq ∙ omega (st_valid.1 kk omega) in
+            let r : get16 final (4 * 0 + kk) ≡ get16 final kk = ap (get16 final) omega in
+            lane-joined size32 kk 4 _ hkk
+            ∙ ap (λ x. x % 2 ^ 32) (ap (λ y. lane size32 kk (s.vector 0) + y) (lane-joined size32 kk 4 _ hkk ∙ ap (λ z. z % 2 ^ 32) (now.src_ok (0 + kk) omega) ∙ m) ∙ ap (λ w. w + get16 st kk) (now.rows 0 kk omega hkk ∙ r)) in
+        let row_eq1 : (kk : ℕ) → kk < 4
+            → lane size32 kk (joined size32 4 (λ k. lane size32 k (s.vector 1) + lane size32 k (joined size32 4 (λ j. c 0 (4 + j))))) ≡ add_states_at final st (4 + kk) =
+          λ kk hkk.
+            let m : get16 st (4 + kk) % 2 ^ 32 ≡ get16 st (4 + kk) = omega (st_valid.1 (4 + kk) omega) in
+            lane-joined size32 kk 4 _ hkk
+            ∙ ap (λ x. x % 2 ^ 32) (ap (λ y. lane size32 kk (s.vector 1) + y) (lane-joined size32 kk 4 _ hkk ∙ ap (λ z. z % 2 ^ 32) (now.src_ok (4 + kk) omega) ∙ m) ∙ ap (λ w. w + get16 st (4 + kk)) (now.rows 1 kk omega hkk)) in
+        let row_eq2 : (kk : ℕ) → kk < 4
+            → lane size32 kk (joined size32 4 (λ k. lane size32 k (s.vector 2) + lane size32 k (joined size32 4 (λ j. c 0 (8 + j))))) ≡ add_states_at final st (8 + kk) =
+          λ kk hkk.
+            let m : get16 st (8 + kk) % 2 ^ 32 ≡ get16 st (8 + kk) = omega (st_valid.1 (8 + kk) omega) in
+            lane-joined size32 kk 4 _ hkk
+            ∙ ap (λ x. x % 2 ^ 32) (ap (λ y. lane size32 kk (s.vector 2) + y) (lane-joined size32 kk 4 _ hkk ∙ ap (λ z. z % 2 ^ 32) (now.src_ok (8 + kk) omega) ∙ m) ∙ ap (λ w. w + get16 st (8 + kk)) (now.rows 2 kk omega hkk)) in
+        let row_eq3 : (kk : ℕ) → kk < 4
+            → lane size32 kk (joined size32 4 (λ k. lane size32 k (s.vector 3) + lane size32 k (joined size32 4 (λ j. c 0 (12 + j))))) ≡ add_states_at final st (12 + kk) =
+          λ kk hkk.
+            let m : get16 st (12 + kk) % 2 ^ 32 ≡ get16 st (12 + kk) = omega (st_valid.1 (12 + kk) omega) in
+            lane-joined size32 kk 4 _ hkk
+            ∙ ap (λ x. x % 2 ^ 32) (ap (λ y. lane size32 kk (s.vector 3) + y) (lane-joined size32 kk 4 _ hkk ∙ ap (λ z. z % 2 ^ 32) (now.src_ok (12 + kk) omega) ∙ m) ∙ ap (λ w. w + get16 st (12 + kk)) (now.rows 3 kk omega hkk)) in
+        let add_get : (idx : ℕ) → idx < 16 → add_states_at final st idx ≡ get16 (add_states final st) idx =
+          λ idx hidx.
+            let c4 : (idx < 4) ⊎ ((4 ≤ idx × idx < 8) ⊎ ((8 ≤ idx × idx < 12) ⊎ (12 ≤ idx × idx < 16))) = omega in
+            elim c4 [
+              | inl h0 ↦ let s : (idx ≡ 0) ⊎ ((idx ≡ 1) ⊎ ((idx ≡ 2) ⊎ (idx ≡ 3))) = omega h0 in elim s [ inl e ↦ rw e refl | inr (inl e) ↦ rw e refl | inr (inr (inl e)) ↦ rw e refl | inr (inr (inr e)) ↦ rw e refl ]
+              | inr (inl h1) ↦ let s : (idx ≡ 4) ⊎ ((idx ≡ 5) ⊎ ((idx ≡ 6) ⊎ (idx ≡ 7))) = omega h1 in elim s [ inl e ↦ rw e refl | inr (inl e) ↦ rw e refl | inr (inr (inl e)) ↦ rw e refl | inr (inr (inr e)) ↦ rw e refl ]
+              | inr (inr (inl h2)) ↦ let s : (idx ≡ 8) ⊎ ((idx ≡ 9) ⊎ ((idx ≡ 10) ⊎ (idx ≡ 11))) = omega h2 in elim s [ inl e ↦ rw e refl | inr (inl e) ↦ rw e refl | inr (inr (inl e)) ↦ rw e refl | inr (inr (inr e)) ↦ rw e refl ]
+              | inr (inr (inr h3)) ↦ let s : (idx ≡ 12) ⊎ ((idx ≡ 13) ⊎ ((idx ≡ 14) ⊎ (idx ≡ 15))) = omega h3 in elim s [ inl e ↦ rw e refl | inr (inl e) ↦ rw e refl | inr (inr (inl e)) ↦ rw e refl | inr (inr (inr e)) ↦ rw e refl ]
+            ] in
+        let w0 = joined size32 4 (λ k. lane size32 k (s.vector 0) + lane size32 k (joined size32 4 (λ j. c 0 (0 + j)))) in
+        let w1 = joined size32 4 (λ k. lane size32 k (s.vector 1) + lane size32 k (joined size32 4 (λ j. c 0 (4 + j)))) in
+        let w2 = joined size32 4 (λ k. lane size32 k (s.vector 2) + lane size32 k (joined size32 4 (λ j. c 0 (8 + j)))) in
+        let w3 = joined size32 4 (λ k. lane size32 k (s.vector 3) + lane size32 k (joined size32 4 (λ j. c 0 (12 + j)))) in
+        let c1 = with_area 1 (stored size32 0 4 w0 (c 1)) c in
+        let c2 = with_area 1 (stored size32 4 4 w1 (c1 1)) c1 in
+        let c3 = with_area 1 (stored size32 8 4 w2 (c2 1)) c2 in
+        let el0 = λ (rest : Trace). ap (λ x. ev_load x 16 ∷ rest) (sym a0) in
+        let el1 = λ (rest : Trace). ap (λ x. ev_load x 16 ∷ rest) (sym a1) in
+        let el2 = λ (rest : Trace). ap (λ x. ev_load x 16 ∷ rest) (sym a2) in
+        let el3 = λ (rest : Trace). ap (λ x. ev_load x 16 ∷ rest) (sym a3) in
+        let es0 = λ (rest : Trace). ap (λ x. ev_store x 16 ∷ rest) (sym b0) in
+        let es1 = λ (rest : Trace). ap (λ x. ev_store x 16 ∷ rest) (sym b1) in
+        let es2 = λ (rest : Trace). ap (λ x. ev_store x 16 ∷ rest) (sym b2) in
+        let es3 = λ (rest : Trace). ap (λ x. ev_store x 16 ∷ rest) (sym b3) in
+        wl_run (refl, _, 8, refl, refl, within 0 0 omega (_, el0 _,
+          (refl, _, 7, refl, refl, within 0 4 omega (_, el1 _,
+            (refl, _, 6, refl, refl, within 0 8 omega (_, el2 _,
+              (refl, _, 5, refl, refl, within 0 12 omega (_, el3 _,
+                (refl, _, 4, refl, refl, within 1 0 omega (_, es0 _,
+                  (refl, _, 3, refl, refl, within 1 4 omega (_, es1 _,
+                    (refl, _, 2, refl, refl, within 1 8 omega (_, es2 _,
+                      (refl, _, 1, refl, refl, within 1 12 omega (_, es3 _,
+                        (refl, refl, (now.kept, tt, ((λ idx hidx.
+                          let rc : (idx < 4) ⊎ ((4 ≤ idx × idx < 8) ⊎ ((8 ≤ idx × idx < 12) ⊎ (12 ≤ idx × idx < 16))) = omega in
+                          elim rc [
+                            | inl h0 ↦
+                                let e : 0 + idx ≡ idx = omega in
+                                wa1_other 12 w3 c3 idx (inl omega) ∙ wa1_other 8 w2 c2 idx (inl omega) ∙ wa1_other 4 w1 c1 idx (inl omega) ∙ ap (λ n. with_area 1 (stored size32 0 4 w0 (c 1)) c 1 n) (sym e) ∙ wa1_at 0 w0 c idx h0 ∙ row_eq0 idx h0 ∙ add_get idx hidx
+                            | inr (inl h1) ↦
+                                let e : 4 + (idx - 4) ≡ idx = omega in
+                                wa1_other 12 w3 c3 idx (inl omega) ∙ wa1_other 8 w2 c2 idx (inl omega) ∙ ap (λ n. c2 1 n) (sym e) ∙ wa1_at 4 w1 c1 (idx - 4) omega ∙ row_eq1 (idx - 4) omega ∙ ap (add_states_at final st) omega ∙ add_get idx hidx
+                            | inr (inr (inl h2)) ↦
+                                let e : 8 + (idx - 8) ≡ idx = omega in
+                                wa1_other 12 w3 c3 idx (inl omega) ∙ ap (λ n. c3 1 n) (sym e) ∙ wa1_at 8 w2 c2 (idx - 8) omega ∙ row_eq2 (idx - 8) omega ∙ ap (add_states_at final st) omega ∙ add_get idx hidx
+                            | inr (inr (inr h3)) ↦
+                                let e : 12 + (idx - 12) ≡ idx = omega in
+                                ap (λ n. with_area 1 (stored size32 12 4 w3 (c3 1)) c3 1 n) (sym e) ∙ wa1_at 12 w3 c3 (idx - 12) omega ∙ row_eq3 (idx - 12) omega ∙ ap (add_states_at final st) omega ∙ add_get idx hidx
+                          ]), tt)))))))))))))))))))
+
+    loop_step : (left i : ℕ) (s : Registers) (c : Contents)
+        → 10 - i ≡ left
+        → Progress i s c
+        → WlFrom this loop_head s c
+            (repeat_trace left iter_trace ++ epilogue_trace (entry.general rdi) (entry.general rsi))
+            (50 * left + 11)
+    loop_step zero i s c rem now =
+        let done_eq : i ≡ 10 = omega now.bound in
+        let now10 : Progress 10 s c = subst (λ n. Progress n s c) done_eq now in
+        wl_run (refl, _, 50 * 0 + 10, refl, omega,
+          (λ _. (_, 9, refl, omega, feedforward_and_store _ c (record {
+            kept = now10.kept;
+            rdi_eq = now10.rdi_eq;
+            rsi_eq = now10.rsi_eq;
+            rax_eq = now10.rax_eq;
+            bound = now10.bound;
+            rows = now10.rows;
+            src_ok = now10.src_ok;
+          })),
+            λ h. absurd (grind_qf (h, now.rax_eq, done_eq))))
+    loop_step (suc left) i s c rem now =
+        let lt : s.general rax < 10 = omega (now.rax_eq, rem) in
+        let ltb_t : ltb (s.general rax) 10 ≡ true = (ltb-eq-true_iff _ _).1 lt in
+        let s_cmp = RattleAssembly.State.set_flags
+              (record {
+                carry = some (ltb (RattleAssembly.Operands.low_part (RattleAssembly.Operands.size_of RattleAssembly.Operands.width64) rax s)
+                          (RattleAssembly.Operands.wrap (RattleAssembly.Operands.size_of RattleAssembly.Operands.width64) 10));
+                zero = some (eqb (RattleAssembly.Operands.low_part (RattleAssembly.Operands.size_of RattleAssembly.Operands.width64) rax s)
+                          (RattleAssembly.Operands.wrap (RattleAssembly.Operands.size_of RattleAssembly.Operands.width64) 10));
+                sign = RattleAssembly.State.unknown_flags.sign;
+                less = some (RattleAssembly.Operands.signed_less (RattleAssembly.Operands.size_of RattleAssembly.Operands.width64)
+                          (RattleAssembly.Operands.low_part (RattleAssembly.Operands.size_of RattleAssembly.Operands.width64) rax s)
+                          (RattleAssembly.Operands.wrap (RattleAssembly.Operands.size_of RattleAssembly.Operands.width64) 10));
+              }) s in
+        let next_s = double_round_state s_cmp in
+        let suc_eq : suc i ≡ i + 1 = omega in
+        let next_rows : HasRows next_s (double_rounds (i + 1) st) =
+          subst (λ n. HasRows next_s (double_rounds n st)) suc_eq
+            (double_round_rows s_cmp (double_rounds i st) now.rows) in
+        let rest_tr = repeat_trace left iter_trace ++ epilogue_trace (entry.general rdi) (entry.general rsi) in
+        let inc_jmp_tr = [ RattleAssembly.ConstantTime.ev_op (RattleAssembly.Operations.scalar (RattleAssembly.Scalar.unary RattleAssembly.Scalar.increment RattleAssembly.Operands.width64 rax))
+                         , RattleAssembly.ConstantTime.ev_jump loop_head ] in
+        let tr_eq :
+            vec_trace round_ops ++ (vec_trace shift_ops ++ (vec_trace round_ops ++ (vec_trace unshift_ops ++ (inc_jmp_tr ++ rest_tr))))
+            ≡ (vec_trace round_ops ++ vec_trace shift_ops ++ vec_trace round_ops ++ vec_trace unshift_ops ++ inc_jmp_tr) ++ rest_tr =
+          grind only (append_assoc) in
+        let tail_instrs : List Instruction =
+          RattleAssembly.Notation.inc rax
+          ∷ RattleAssembly.Notation.jmp loop_head
+          ∷ RattleAssembly.Notation.label done_lbl
+          ∷ RattleAssembly.Machine.perform (RattleAssembly.Operations.vector (vadd_mem 0 0 rdi 0))
+          ∷ RattleAssembly.Machine.perform (RattleAssembly.Operations.vector (vadd_mem 1 1 rdi 16))
+          ∷ RattleAssembly.Machine.perform (RattleAssembly.Operations.vector (vadd_mem 2 2 rdi 32))
+          ∷ RattleAssembly.Machine.perform (RattleAssembly.Operations.vector (vadd_mem 3 3 rdi 48))
+          ∷ RattleAssembly.Machine.perform (RattleAssembly.Operations.vector (vstore rsi 0 0))
+          ∷ RattleAssembly.Machine.perform (RattleAssembly.Operations.vector (vstore rsi 16 1))
+          ∷ RattleAssembly.Machine.perform (RattleAssembly.Operations.vector (vstore rsi 32 2))
+          ∷ RattleAssembly.Machine.perform (RattleAssembly.Operations.vector (vstore rsi 48 3))
+          ∷ RattleAssembly.Notation.ret
+          ∷ [] in
+        let s_c1 = round_state s_cmp in
+        let s_c2 = shift_state s_c1 in
+        let s_c3 = round_state s_c2 in
+        let s_inc = RattleAssembly.State.set_flags
+              (RattleAssembly.Scalar.flags_of (RattleAssembly.Operands.size_of RattleAssembly.Operands.width64)
+                (RattleAssembly.Operands.wrap (RattleAssembly.Operands.size_of RattleAssembly.Operands.width64)
+                  (RattleAssembly.Operands.low_part (RattleAssembly.Operands.size_of RattleAssembly.Operands.width64) rax next_s + 1))
+                next_s.flags.carry)
+              (RattleAssembly.State.set_general rax
+                (RattleAssembly.Operands.wrap (RattleAssembly.Operands.size_of RattleAssembly.Operands.width64)
+                  (RattleAssembly.Operands.low_part (RattleAssembly.Operands.size_of RattleAssembly.Operands.width64) rax next_s + 1))
+                next_s) in
+        let next_iter =
+          loop_step left (i + 1) s_inc c omega
+            (record {
+              kept = now.kept;
+              rdi_eq = now.rdi_eq;
+              rsi_eq = now.rsi_eq;
+              rax_eq = rw now.rax_eq omega;
+              bound = omega;
+              rows = next_rows;
+              src_ok = now.src_ok;
+            }) in
+        let b4 : WlBlock this tail_instrs next_s c (inc_jmp_tr ++ rest_tr) (50 * left + 13) =
+          (refl, _, 50 * left + 12, refl, omega,
+            (_, 50 * left + 11, refl, omega, next_iter)) in
+        let i3 = vec_instrs unshift_ops ++ tail_instrs in
+        let i2 = vec_instrs round_ops ++ i3 in
+        let i1 = vec_instrs shift_ops ++ i2 in
+        let i0 = vec_instrs round_ops ++ i1 in
+        let t3 = inc_jmp_tr ++ rest_tr in
+        let t2 = vec_trace unshift_ops ++ t3 in
+        let t1 = vec_trace round_ops ++ t2 in
+        let t0 = vec_trace shift_ops ++ t1 in
+        let t_all = vec_trace round_ops ++ t0 in
+        let n3 : 3 + (50 * left + 13) ≡ 50 * left + 16 = omega in
+        let b3 = subst (λ n. WlBlock this i3 s_c3 c t2 n) n3
+              (step_unshift_ops this tail_instrs s_c3 c t3 (50 * left + 13) b4) in
+        let n2 : 20 + (50 * left + 16) ≡ 50 * left + 36 = omega in
+        let b2 = subst (λ n. WlBlock this i2 s_c2 c t1 n) n2
+              (step_round_ops this i3 s_c2 c t2 (50 * left + 16) b3) in
+        let n1 : 3 + (50 * left + 36) ≡ 50 * left + 39 = omega in
+        let b1 = subst (λ n. WlBlock this i1 s_c1 c t0 n) n1
+              (step_shift_ops this i2 s_c1 c t1 (50 * left + 36) b2) in
+        let n0 : 20 + (50 * left + 39) ≡ 50 * left + 59 = omega in
+        let b0 = subst (λ n. WlBlock this i0 s_cmp c t_all n) n0
+              (step_round_ops this i1 s_cmp c t0 (50 * left + 39) b1) in
+        let body_eq = subst (λ t. WlBlock this i0 s_cmp c t (50 * left + 59)) tr_eq b0 in
+        wl_run (refl, _, 50 * left + 60, refl, omega,
+          (λ h. absurd (grind_qf only (h, ltb_t)),
+            λ _. (_, 50 * left + 59, refl, omega, body_eq)))
+
+  pub runs_wl : (entry : Entry)
+      → IsEntry entry call
+      → let areas = areas_of entry call 0 in
+        RunsWithLeakage code (rights_to areas)
+          (λ s m. IsExit entry call none s λ k. element (area_at areas k) m)
+          code (registers_at entry) entry.memory
+          (expected_trace (entry.general rdi) (entry.general rsi))
+          expected_steps
+  runs_wl entry known =
+      let passes = known.passes in
+      let a0 : (entry.general rdi + 0 + 0) % 2 ^ 64 ≡ entry.general rdi = omega in
+      let a1 : (entry.general rdi + 0 + 16) % 2 ^ 64 ≡ entry.general rdi + 16 = omega in
+      let a2 : (entry.general rdi + 0 + 32) % 2 ^ 64 ≡ entry.general rdi + 32 = omega in
+      let a3 : (entry.general rdi + 0 + 48) % 2 ^ 64 ≡ entry.general rdi + 48 = omega in
+      let s0 = registers_at entry in
+      let c0 = found_in entry call in
+      let v0 = joined size32 4 λ k. c0 0 (0 + k) in
+      let v1 = joined size32 4 λ k. c0 0 (4 + k) in
+      let v2 = joined size32 4 λ k. c0 0 (8 + k) in
+      let v3 = joined size32 4 λ k. c0 0 (12 + k) in
+      let r0 = RattleAssembly.State.set_vector 0 v0 s0 in
+      let r1 = RattleAssembly.State.set_vector 1 v1 r0 in
+      let r2 = RattleAssembly.State.set_vector 2 v2 r1 in
+      let r3 = RattleAssembly.State.set_vector 3 v3 r2 in
+      let r_init = RattleAssembly.State.set_general rax 0 r3 in
+      let init_rows : HasRows r_init st = λ rr kk hrr hkk.
+        let rcases : (rr ≡ 0) ⊎ ((rr ≡ 1) ⊎ ((rr ≡ 2) ⊎ (rr ≡ 3))) = omega in
+        elim rcases [
+          | inl er0 ↦ rw er0 (lane_sv_other 3 0 kk v3 r2 (λ e. omega) ∙ lane_sv_other 2 0 kk v2 r1 (λ e. omega) ∙ lane_sv_other 1 0 kk v1 r0 (λ e. omega) ∙ lane_sv_same 0 kk _ s0 hkk ∙ omega (st_valid.1 kk omega))
+          | inr (inl er1) ↦ rw er1 (lane_sv_other 3 1 kk v3 r2 (λ e. omega) ∙ lane_sv_other 2 1 kk v2 r1 (λ e. omega) ∙ lane_sv_same 1 kk _ r0 hkk ∙ omega (st_valid.1 (4 + kk) omega))
+          | inr (inr (inl er2)) ↦ rw er2 (lane_sv_other 3 2 kk v3 r2 (λ e. omega) ∙ lane_sv_same 2 kk _ r1 hkk ∙ omega (st_valid.1 (8 + kk) omega))
+          | inr (inr (inr er3)) ↦ rw er3 (lane_sv_same 3 kk _ r2 hkk ∙ omega (st_valid.1 (12 + kk) omega))
+        ] in
+      let start = loop_step entry omega omega 10 0 r_init c0 refl (record {
+        kept = refl;
+        rdi_eq = refl;
+        rsi_eq = refl;
+        rax_eq = refl;
+        bound = omega;
+        rows = init_rows;
+        src_ok = λ _ _. refl;
+      }) in
+      let el0 = λ (rest : Trace). ap (λ x. ev_load x 16 ∷ rest) (sym a0) in
+      let el1 = λ (rest : Trace). ap (λ x. ev_load x 16 ∷ rest) (sym a1) in
+      let el2 = λ (rest : Trace). ap (λ x. ev_load x 16 ∷ rest) (sym a2) in
+      let el3 = λ (rest : Trace). ap (λ x. ev_load x 16 ∷ rest) (sym a3) in
+      wl_begin {result = none} known
+        (refl, _, 515, refl, refl, within 0 0 omega (_, el0 _,
+          (refl, _, 514, refl, refl, within 0 4 omega (_, el1 _,
+            (refl, _, 513, refl, refl, within 0 8 omega (_, el2 _,
+              (refl, _, 512, refl, refl, within 0 12 omega (_, el3 _,
+                (refl, _, 511, refl, refl, start)))))))))
+
+  pub implements :
+      Implements (record { code = code; Claims = chacha_block_claims }) args none
+        λ _ left. left.0 ≡ chacha20_block_list st
+  implements = record {
+    result = tt;
+    left = (chacha20_block_list st, tt);
+    is_valid = (tt, (block_valid st, tt));
+    is_allowed = refl;
+    is_only = λ _ others _ eq. (refl, λ i. (eq i, tt));
+    computes = record {
+      floats_fit = omega;
+      runs = λ entry known. wl_sound (runs_wl entry known);
+    };
+  }
+
+pub claims : chacha_block_claims
+claims = record {
+  holds = λ st out entry st_valid out_valid known. runs_wl st out st_valid out_valid entry known;
+}

@@ -3,7 +3,7 @@
 
 -- Running code on terms, from one label to the next, with memory as a table of each area's elements.
 
-from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from RattleAssembly.Calls use
     AreApart, Area, Computes, Entry, Holds, IsEntry, IsExit, Leaves, Passed, Scalar, address_of,
     area_at, areas_of, element, float, float_count, found_in, pointer, registers_at, rights_to,
@@ -14,8 +14,8 @@ from RattleAssembly.Machine use
 from RattleAssembly.Operations use step_of, test
 from RattleAssembly.Proofs.Areas use
     contains, element-kept, element-written, is_before, read-elements
-from RattleAssembly.Proofs.Lanes use joined-cong
-from RattleAssembly.State use Registers, Size, Step, bytes, done, joined, lane, load, only_if, store
+from RattleAssembly.Proofs.Lanes use joined-cong, lane-first
+from RattleAssembly.State use Registers, Size, Step, bits, bytes, done, joined, lane, load, only_if, store
 from native.Bool use eqb, eqb-eq-true_iff, leb, ltb
 from std.Bool use Bool, cond, false, true, ◌&&◌
 from std.List use List, [], ◌∷◌
@@ -83,7 +83,7 @@ Needs areas (store address total value next) c Then = Access areas address total
         Then)
       ⊥
 
-abbrev Shows : List Area → Memory → Contents → Type 0
+abbrev pub Shows : List Area → Memory → Contents → Type 0
 Shows areas m c = (k : ℕ) → Holds (area_at areas k) m (c k)
 
 abbrev RunsFrom : Job → List Instruction → Registers → Contents → Type 0
@@ -123,7 +123,7 @@ mod _ (areas : List Area) (area index count : ℕ) (m : Memory) (c : Contents)
   abbrev it : Area
   it = area_at areas area
 
-  loads : read (address_of it index) (bytes it.size * count) m ≡ loaded it.size index count (c area)
+  pub loads : read (address_of it index) (bytes it.size * count) m ≡ loaded it.size index count (c area)
   loads =
       let many =
         read-elements it index count m
@@ -134,7 +134,7 @@ mod _ (areas : List Area) (area index count : ℕ) (m : Memory) (c : Contents)
           ap (λ n. read (address_of it index) n m) (rw is_one omega) ∙ shows area index omega in
       grind_qf only (many, one)
 
-  stores_own : (value : ℕ)
+  pub stores_own : (value : ℕ)
       → Holds it
           (written (address_of it index) (bytes it.size * count) value m)
           (stored it.size index count value (c area))
@@ -155,7 +155,7 @@ mod _ (areas : List Area) (area index count : ℕ) (m : Memory) (c : Contents)
             ∙ grind_qf only is_inside
       ]
 
-  stores :
+  pub stores :
       AreApart areas
       → it.is_writable ≡ true
       → (value : ℕ)
@@ -180,7 +180,7 @@ mod _ (areas : List Area) (area index count : ℕ) (m : Memory) (c : Contents)
               (sym is_same) (own ∙ rw ((eqb-eq-true_iff area area).1 refl))
       ]
 
-if_true : (holds : Bool) (A : Type 0) → cond holds A ⊥ → (holds ≡ true) × A
+pub if_true : (holds : Bool) (A : Type 0) → cond holds A ⊥ → (holds ≡ true) × A
 if_true true _ a = (refl, a)
 if_true false _ never = absurd never
 
@@ -223,7 +223,7 @@ takes areas are_apart (store address total value next) m c Then shows
         later.3),
       later.4, later.5)
 
-leaves : (entry : Entry) (all : List Area) (m : Memory) (c : Contents)
+pub leaves : (entry : Entry) (all : List Area) (m : Memory) (c : Contents)
     → Shows all m c
     → (rest : List Passed) (words k : ℕ)
     → ((i : ℕ) → area_at all (k + i) ≡ area_at (areas_of entry rest words) i)
@@ -244,7 +244,7 @@ leaves entry all m c shows (pointer _ count _ (some _) ∷ rest) words k same me
       leaves entry all m c shows rest (words + 1) (k + 1)
         (λ i. ap (area_at all) omega ∙ same (suc i)) met.1)
 
-decided : (known : Option Bool) (Taken Passed : Type 0)
+pub decided : (known : Option Bool) (Taken Passed : Type 0)
     → Branches known Taken Passed
     → ((known ≡ some true) × Taken) ⊎ ((known ≡ some false) × Passed)
 decided none _ _ never = absurd never
@@ -290,3 +290,24 @@ begin {code = code} {arguments = arguments} {result = result} fit met = record {
       runs (job code arguments result entry) code _ _ (met entry known) entry.memory known.are_apart
         known.holds;
 }
+
+-- General lemmas on `stored`.
+
+pub stored-at : (size : Size) (base count v : ℕ) (f : ℕ → ℕ) (k : ℕ)
+    → k < count
+    → stored size base count v f (base + k) ≡ lane size k v
+stored-at size base count v f k hk =
+    unfold stored in grind_qf
+
+pub stored-one-at : (size : Size) (i v : ℕ) (f : ℕ → ℕ)
+    → v < 2 ^ bits size
+    → stored size i 1 v f i ≡ v
+unfolding stored
+stored-one-at size i v f hv =
+    grind_qf (lane-first size 0 v omega)
+
+pub stored-other : (size : Size) (base count v : ℕ) (f : ℕ → ℕ) (j : ℕ)
+    → (j < base ⊎ base + count ≤ j)
+    → stored size base count v f j ≡ f j
+stored-other size base count v f j hout =
+    unfold stored in grind_qf
