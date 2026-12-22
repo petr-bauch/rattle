@@ -1,0 +1,55 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+#![targets("x86_64-linux")]
+
+/// LeetCode 322: fewest coins that make `amount`, or none.
+///
+/// `dp[a]` is the fewest coins summing to `a`, with `u32::MAX` for
+/// amounts that cannot be made. Each amount relaxes over every coin
+/// from the already-optimal smaller amounts.
+#[total]
+pub fn min_coins(coins: &[u32], amount: usize) -> Option<u32>
+    requires pos { specs.positive coins.now }
+    requires amt { amount < specs.inf }
+    ensures none {
+        result ≡ None → (k : ℕ) → specs.CanMake coins.now amount k → ⊥
+    }
+    ensures some {
+        (d : ℕ) → result ≡ Some d
+          → specs.CanMake coins.now amount d
+            × ((k : ℕ) → specs.CanMake coins.now amount k → d ≤ k)
+    }
+{
+    let mut dp: Vec<u32> = Vec::new();
+    let mut x = 0;
+    while x <= amount {
+        dp.push(4294967295);
+        x += 1;
+    }
+    dp[0] = 0;
+    let mut a = 1;
+    while a <= amount {
+        let mut j = 0;
+        while j < coins.len() {
+            let c = coins[j];
+            if (c as usize) <= a {
+                let prev = dp[a - (c as usize)];
+                if prev < 4294967295 {
+                    let nd = prev + 1;
+                    if nd < dp[a] {
+                        dp[a] = nd;
+                    }
+                }
+            }
+            j += 1;
+        }
+        a += 1;
+    }
+    let r = dp[amount];
+    if r == 4294967295 {
+        None
+    } else {
+        Some(r)
+    }
+}

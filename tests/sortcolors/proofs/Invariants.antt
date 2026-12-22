@@ -1,0 +1,42 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.sortcolors.crate.given use sort_colors-given
+from Rattle.sortcolors.specs use all_in, within2
+from RattleGenerated.Prelude use length
+from std.List use Perm
+use std.List.Perm
+-- the imports above
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌*◌, ◌*ℤ◌, ◌+◌,
+    ◌++◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse, ◌++◌
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- Dutch national flag: `[0, lo)` holds 0s, `[lo, mid)` holds 1s,
+-- `[mid, hi)` is unexamined, `[hi, len)` holds 2s, and the list stays
+-- a permutation of the entry list.
+abbrev pub sort_colors {𝓁} : sort_colors-given {𝓁, _}
+sort_colors = record {
+  loop-mid = λ now.
+    Perm now.xs.old now.args.xs.old
+    × now.lo ≤ now.mid × now.mid ≤ now.hi
+    × now.hi ≤ length now.args.xs.old
+    × length now.xs.old ≡ length now.args.xs.old
+    × all_in 0 now.lo 0 now.xs.old
+    × all_in now.lo now.mid 1 now.xs.old
+    × all_in now.hi (length now.args.xs.old) 2 now.xs.old
+    × within2 now.xs.old;
+  loop-mid-measure = λ now. now.hi - now.mid;
+}

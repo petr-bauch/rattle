@@ -1,0 +1,99 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- LeetCode 20 specification: a stack scan over bracket codes.
+-- `(` = 40, `)` = 41, `[` = 91, `]` = 93, `{` = 123, `}` = 125.
+-- The stack is a list whose last entry is the top, matching `Vec` push
+-- and pop. `scan stk xs` is the state after processing `xs` from stack
+-- `stk`: the remaining stack, and whether no mismatch occurred.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌&&◌, ◌%◌, ◌*◌, ◌*ℤ◌, ◌+◌,
+    ◌++◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set, take-append-drop
+from std.List use Perm, append-nil, append_assoc, map, reverse, ◌++◌
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- Whether a code opens a bracket.
+abbrev pub is_open : ℕ → Bool
+is_open x = eqb x 40 || eqb x 91 || eqb x 123
+
+-- Whether an opening code and a closing code match.
+abbrev pub matches : ℕ → ℕ → Bool
+matches o c = (eqb o 40 && eqb c 41) || (eqb o 91 && eqb c 93) || (eqb o 123 && eqb c 125)
+
+-- The last entry of a stack, if any.
+abbrev pub top : List ℕ → Option ℕ
+top [] = None
+top [ x ] = Some x
+top (_ ∷ y ∷ ys) = top (y ∷ ys)
+
+-- A stack without its last entry.
+abbrev pub popd : List ℕ → List ℕ
+popd [] = []
+popd [ _ ] = []
+popd (x ∷ y ∷ ys) = x ∷ popd (y ∷ ys)
+
+-- One scan step: push an opener, or pop a matching closer.
+abbrev pub step : List ℕ → ℕ → List ℕ × Bool
+step stk x = cond (is_open x) (stk ++ [ x ], true)
+  (elim (top stk) [
+     None ↦ ([], false)
+   | Some t ↦ cond (matches t x) (popd stk, true) ([], false)
+   ])
+
+-- The state after scanning a whole list; a failure discards the stack.
+abbrev pub scan : List ℕ → List ℕ → List ℕ × Bool
+scan stk [] = (stk, true)
+scan stk (x ∷ xs) = cond (step stk x).1 (scan (step stk x).0 xs) ([], false)
+
+-- Whether a stack is empty.
+abbrev pub is_empty : List ℕ → Bool
+is_empty [] = true
+is_empty (_ ∷ _) = false
+
+-- The LeetCode 20 predicate: no mismatch and an empty final stack.
+abbrev pub accept : List ℕ → Bool
+accept xs = cond (scan [] xs).1 (is_empty (scan [] xs).0) false
+
+-- Scanning an append continues from the state after the first part,
+-- unless that part already failed.
+pub scan_append : (stk xs ys : List ℕ)
+  → scan stk (xs ++ ys) ≡ cond (scan stk xs).1 (scan (scan stk xs).0 ys) ([], false)
+scan_append stk [] ys = refl
+scan_append stk (x ∷ xs) ys = grind (scan_append (step stk x).0 xs ys)
+
+-- Appending one code applies one `step` to the state so far.
+pub scan_snoc : (stk xs : List ℕ) (x : ℕ)
+  → scan stk (xs ++ [ x ]) ≡ cond (scan stk xs).1 (step (scan stk xs).0 x) ([], false)
+scan_snoc stk xs x = grind (scan_append stk xs [ x ])
+
+-- Once a scan has failed, appending more keeps the failed state.
+pub scan_false_append : (stk xs ys : List ℕ)
+  → (scan stk xs).1 ≡ false → scan stk (xs ++ ys) ≡ ([], false)
+scan_false_append stk xs ys h = grind (scan_append stk xs ys)
+
+-- The top of a stack is its element at the last index.
+pub top_eq_get_last : (stk : List ℕ) (t : ℕ)
+  → get_elem? stk (length stk - 1) ≡ Some t → top stk ≡ Some t
+top_eq_get_last [] t h = absurd (grind (elements, lengths, h))
+top_eq_get_last [ x ] t h = grind (elements, lengths, h)
+top_eq_get_last (x ∷ y ∷ ys) t h = grind (top_eq_get_last (y ∷ ys) t (grind (elements, lengths, h)))
+
+-- Dropping the top is taking all but the last index.
+pub popd_take : (stk : List ℕ) → popd stk ≡ take (length stk - 1) stk
+popd_take [] = refl
+popd_take [ x ] = refl
+popd_take (x ∷ y ∷ ys) = grind (popd_take (y ∷ ys))
+
+-- Emptiness of a stack agrees with the `Vec.is_empty` contract form.
+pub is_empty_eqb : (stk : List ℕ) → is_empty stk ≡ eqb (length stk) 0
+is_empty_eqb [] = refl
+is_empty_eqb (_ ∷ xs) = grind (lengths)

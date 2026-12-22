@@ -1,0 +1,1202 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- LeetCode 200 specification: land connectivity on a rectangular byte
+-- grid, and the number of connected components of land cells.
+--
+-- Connectivity is stated twice and proved equal: as an inductive
+-- relation `Conn`, and as bounded iteration `connb` (reachability
+-- within `length cells` neighbor steps). The bounded form is the
+-- decidable one the counting specification and the flood proof use;
+-- the saturation lemmas below show iteration stabilizes by then.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌&&◌, ◌%◌, ◌*◌, ◌*ℤ◌, ◌+◌,
+    ◌++◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some, is_nil,
+    same_or_not, swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, get_or-eq_default, lengths, replicate,
+    set, take-append-drop, take-length
+from native.List use length-take, length-take_of_le
+from native.Decide use dec_lt
+from std.List use Perm, append-nil, append_assoc, map, reverse, ◌++◌
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.core.specs.Lemmas.Lists use
+    mem_b, anyb, mem_b_append_left, mem_b_append_right, mem_b_append_inv, mem_b_cons_ne,
+    length_pos_of_mem_b,
+    anyb_ex as anyb_ex_gen, anyb_of_mem as anyb_of_mem_gen,
+    anyb_false_all as anyb_false_all_gen, anyb_all_false as anyb_all_false_gen,
+    mem_filterb as mem_filterb_gen, mem_of_filterb as mem_of_filterb_gen,
+    filterb_length_mono as filterb_length_mono_gen, filterb_length_lt as filterb_length_lt_gen,
+    filterb_none as filterb_none_gen
+pub from Rattle.core.specs.Lemmas.Lists use
+    bool_cases, filterb, filterb_append, filterb_length_le, filterb_append_singleton
+
+-- Equality of cells, componentwise.
+abbrev pub eq_pair : (ℕ × ℕ) → (ℕ × ℕ) → Bool
+eq_pair p q = eqb p.0 q.0 && eqb p.1 q.1
+
+abbrev pub mem_pair : List (ℕ × ℕ) → (ℕ × ℕ) → Bool
+mem_pair xs p = mem_b eq_pair xs p
+
+-- Land: the byte at the cell is `49` (`'1'`), by `get_or` so that
+-- out-of-bounds cells are water.
+abbrev pub land : List (List ℕ) → ℕ → ℕ → Type 0
+land g r c = get_or (get_or g r []) c 0 ≡ 49
+
+abbrev pub landb : List (List ℕ) → ℕ → ℕ → Bool
+landb g r c = eqb (get_or (get_or g r []) c 0) 49
+
+-- Rectangular: every row has the width of the first row.
+abbrev pub width : List (List ℕ) → ℕ
+width g = length (get_or g 0 [])
+
+abbrev pub rectangular : List (List ℕ) → Type 0
+rectangular g = (r : ℕ) (row : List ℕ) → get_elem? g r ≡ Some row → length row ≡ width g
+
+-- Two label-shaped grids have the same row lengths, cell by cell.
+abbrev pub same_rows : List (List ℕ) → List (List ℕ) → Type 0
+same_rows xs ys = (i : ℕ) → length (get_or xs i []) ≡ length (get_or ys i [])
+
+-- Cardinal adjacency.
+abbrev pub adj : ℕ → ℕ → ℕ → ℕ → Type 0
+adj r c r2 c2 =
+  (r2 ≡ suc r × c2 ≡ c) ⊎ (r ≡ suc r2 × c2 ≡ c) ⊎ (r2 ≡ r × c2 ≡ suc c) ⊎ (r2 ≡ r × c ≡ suc c2)
+
+abbrev pub adjb : (ℕ × ℕ) → (ℕ × ℕ) → Bool
+adjb p q =
+  (eqb q.0 (suc p.0) && eqb q.1 p.1) || (eqb p.0 (suc q.0) && eqb q.1 p.1)
+  || (eqb q.0 p.0 && eqb q.1 (suc p.1)) || (eqb q.0 p.0 && eqb p.1 (suc q.1))
+
+-- Connected by cardinal steps through land cells, extending at the
+-- target end.
+pub data Conn (g : List (List ℕ)) : ℕ → ℕ → ℕ → ℕ → Type 0 where
+  here : (r c : ℕ) → land g r c → Conn g r c r c
+  move : (sr sc r c r2 c2 : ℕ) → Conn g sr sc r c → land g r2 c2 → adj r c r2 c2
+    → Conn g sr sc r2 c2
+
+pub conn_here : (g : List (List ℕ)) (r c : ℕ) → land g r c → Conn g r c r c
+conn_here g r c h = here r c h
+
+pub conn_move : (g : List (List ℕ)) (sr sc r c r2 c2 : ℕ)
+  → Conn g sr sc r c → land g r2 c2 → adj r c r2 c2 → Conn g sr sc r2 c2
+conn_move g sr sc r c r2 c2 h hl ha = move sr sc r c r2 c2 h hl ha
+
+-- All cells of a grid, row-major.
+abbrev pub cols_from : ℕ → ℕ → List ℕ → List (ℕ × ℕ)
+cols_from _ _ [] = []
+cols_from r c (_ ∷ rest) = (r, c) ∷ cols_from r (suc c) rest
+
+abbrev pub cells_from : ℕ → List (List ℕ) → List (ℕ × ℕ)
+cells_from _ [] = []
+cells_from r (row ∷ rows) = cols_from r 0 row ++ cells_from (suc r) rows
+
+abbrev pub cells_of : List (List ℕ) → List (ℕ × ℕ)
+cells_of g = cells_from 0 g
+
+-- The cells before `(r, c)` in row-major order.
+abbrev pub cells_before : List (List ℕ) → ℕ → ℕ → List (ℕ × ℕ)
+cells_before g r c = cells_from 0 (take r g) ++ cols_from r 0 (take c (get_or g r []))
+
+-- Bounded reachability: `reachb g k p q` says `q` is reached from `p`
+-- within `k` steps through land cells.
+abbrev pub reachb : List (List ℕ) → ℕ → (ℕ × ℕ) → (ℕ × ℕ) → Bool
+reachb g zero p q = eq_pair p q && landb g q.0 q.1
+reachb g (suc k) p q =
+  cond (landb g q.0 q.1) (reachb g k p q || anyb (cells_of g) (λ u. reachb g k p u && adjb u q)) false
+
+-- Connectivity, as bounded iteration up to the number of cells.
+abbrev pub connb : List (List ℕ) → (ℕ × ℕ) → (ℕ × ℕ) → Bool
+connb g p q = reachb g (length (cells_of g)) p q
+
+-- The reached set at bound `k`.
+abbrev pub reached : List (List ℕ) → ℕ → (ℕ × ℕ) → List (ℕ × ℕ)
+reached g k p = filterb (reachb g k p) (cells_of g)
+
+-- Row-major "before".
+abbrev pub before : (ℕ × ℕ) → (ℕ × ℕ) → Bool
+before q p = ltb q.0 p.0 || (eqb q.0 p.0 && ltb q.1 p.1)
+
+-- A representative: a land cell with no earlier cell connected to it.
+abbrev pub repb : List (List ℕ) → (ℕ × ℕ) → Bool
+repb g p = landb g p.0 p.1 && not (anyb (cells_of g) (λ q. before q p && connb g q p))
+
+-- The number of islands.
+abbrev pub count_islands : List (List ℕ) → ℕ
+count_islands g = length (filterb (repb g) (cells_of g))
+
+-- Labels of a flood-fill labelling, and how many are nonzero.
+abbrev pub label_of : List (List ℕ) → (ℕ × ℕ) → ℕ
+label_of labels p = get_or (get_or labels p.0 []) p.1 0
+
+abbrev pub count_lab_row : List ℕ → ℕ
+count_lab_row [] = 0
+count_lab_row (l ∷ ls) = cond (eqb l 0) (count_lab_row ls) (suc (count_lab_row ls))
+
+abbrev pub count_lab : List (List ℕ) → ℕ
+count_lab [] = 0
+count_lab (row ∷ rows) = count_lab_row row + count_lab rows
+
+abbrev pub count_land : List (List ℕ) → ℕ
+count_land g = length (filterb (λ p. landb g p.0 p.1) (cells_of g))
+
+-- Basic lemmas about cells, membership and filtering.
+
+
+pub eq_pair_true : (p q : ℕ × ℕ) → eq_pair p q ≡ true → p ≡ q
+eq_pair_true p q h = grind (h)
+
+pub eq_pair_refl : (p : ℕ × ℕ) → eq_pair p p ≡ true
+eq_pair_refl p = grind
+
+pub eq_pair_false_ne : (p q : ℕ × ℕ) → eq_pair p q ≡ false → p ≢ q
+eq_pair_false_ne p q h hpq = grind (h, hpq, eq_pair_true p q)
+
+-- The library's generic membership and filtering lemmas
+-- (`Rattle.core.specs.Lemmas.Lists`), specialized to cells.
+
+pub mem_pair_append_left : (xs ys : List (ℕ × ℕ)) (p : ℕ × ℕ)
+  → mem_pair xs p ≡ true → mem_pair (xs ++ ys) p ≡ true
+mem_pair_append_left xs ys p h = mem_b_append_left eq_pair xs ys p h
+
+pub mem_pair_append_right : (xs ys : List (ℕ × ℕ)) (p : ℕ × ℕ)
+  → mem_pair ys p ≡ true → mem_pair (xs ++ ys) p ≡ true
+mem_pair_append_right xs ys p h = mem_b_append_right eq_pair xs ys p h
+
+pub mem_pair_append_inv : (xs ys : List (ℕ × ℕ)) (p : ℕ × ℕ)
+  → mem_pair (xs ++ ys) p ≡ true → (mem_pair xs p ≡ true) ⊎ (mem_pair ys p ≡ true)
+mem_pair_append_inv xs ys p h = mem_b_append_inv eq_pair xs ys p h
+
+pub mem_pair_drop_succ : (ys : List (ℕ × ℕ)) (u w : ℕ × ℕ)
+  → mem_pair (u ∷ ys) w ≡ true → w ≢ u → mem_pair ys w ≡ true
+mem_pair_drop_succ ys u w h hne = mem_b_cons_ne eq_pair eq_pair_true ys u w h hne
+
+pub length_pos_of_mem : (xs : List (ℕ × ℕ)) (p : ℕ × ℕ)
+  → mem_pair xs p ≡ true → 0 < length xs
+length_pos_of_mem xs p h = length_pos_of_mem_b eq_pair xs p h
+
+pub anyb_ex : (xs : List (ℕ × ℕ)) (f : (ℕ × ℕ) → Bool)
+  → anyb xs f ≡ true → (x : ℕ × ℕ) × mem_pair xs x ≡ true × f x ≡ true
+anyb_ex xs f h = anyb_ex_gen eq_pair eq_pair_refl xs f h
+
+pub anyb_of_mem : (xs : List (ℕ × ℕ)) (f : (ℕ × ℕ) → Bool) (x : ℕ × ℕ)
+  → mem_pair xs x ≡ true → f x ≡ true → anyb xs f ≡ true
+anyb_of_mem xs f x hm hf = anyb_of_mem_gen eq_pair eq_pair_true xs f x hm hf
+
+pub anyb_false_all : (xs : List (ℕ × ℕ)) (f : (ℕ × ℕ) → Bool) (x : ℕ × ℕ)
+  → anyb xs f ≡ false → mem_pair xs x ≡ true → f x ≡ false
+anyb_false_all xs f x ha hm = anyb_false_all_gen eq_pair eq_pair_true xs f x ha hm
+
+pub anyb_all_false : (xs : List (ℕ × ℕ)) (f : (ℕ × ℕ) → Bool)
+  → ((x : ℕ × ℕ) → mem_pair xs x ≡ true → f x ≡ false) → anyb xs f ≡ false
+anyb_all_false xs f h = anyb_all_false_gen eq_pair eq_pair_refl xs f h
+
+pub mem_filterb : (f : (ℕ × ℕ) → Bool) (xs : List (ℕ × ℕ)) (p : ℕ × ℕ)
+  → mem_pair (filterb f xs) p ≡ true → mem_pair xs p ≡ true × f p ≡ true
+mem_filterb f xs p h = mem_filterb_gen eq_pair eq_pair_true f xs p h
+
+pub mem_of_filterb : (f : (ℕ × ℕ) → Bool) (xs : List (ℕ × ℕ)) (p : ℕ × ℕ)
+  → mem_pair xs p ≡ true → f p ≡ true → mem_pair (filterb f xs) p ≡ true
+mem_of_filterb f xs p hm hf = mem_of_filterb_gen eq_pair eq_pair_true f xs p hm hf
+
+pub filterb_length_mono : (f g : (ℕ × ℕ) → Bool) (xs : List (ℕ × ℕ))
+  → ((x : ℕ × ℕ) → mem_pair xs x ≡ true → f x ≡ true → g x ≡ true)
+  → length (filterb f xs) ≤ length (filterb g xs)
+filterb_length_mono f g xs h = filterb_length_mono_gen eq_pair eq_pair_refl f g xs h
+
+pub filterb_length_lt : (f g : (ℕ × ℕ) → Bool) (xs : List (ℕ × ℕ))
+  → ((x : ℕ × ℕ) → mem_pair xs x ≡ true → f x ≡ true → g x ≡ true)
+  → ((x : ℕ × ℕ) × mem_pair xs x ≡ true × g x ≡ true × (f x ≢ true))
+  → length (filterb f xs) < length (filterb g xs)
+filterb_length_lt f g xs h wit = filterb_length_lt_gen eq_pair eq_pair_true eq_pair_refl f g xs h wit
+
+pub filterb_none : (f : (ℕ × ℕ) → Bool) (xs : List (ℕ × ℕ))
+  → ((x : ℕ × ℕ) → mem_pair xs x ≡ true → f x ≡ false) → filterb f xs ≡ []
+filterb_none f xs h = filterb_none_gen eq_pair eq_pair_refl f xs h
+
+
+
+
+
+
+
+
+
+
+
+
+
+-- Cells of grids: membership characterization.
+
+pub mem_cols_from_inv : (r c : ℕ) (row : List ℕ) (p : ℕ × ℕ)
+  → mem_pair (cols_from r c row) p ≡ true → p.0 ≡ r × c ≤ p.1 × p.1 < c + length row
+mem_cols_from_inv r c [] p h = absurd (grind (h))
+mem_cols_from_inv r c (x ∷ xs) p h =
+  let hcases = bool_cases (eq_pair (r, c) p) in
+  elim hcases [
+    inl hp ↦
+      let hpp : (r, c) ≡ p = eq_pair_true (r, c) p hp in
+      grind only (hpp, lengths)
+  | inr hp ↦
+      let ih = mem_cols_from_inv r (suc c) xs p (grind only (hp, h)) in
+      grind only (ih, lengths)
+  ]
+
+pub mem_cols_from_of : (r c : ℕ) (row : List ℕ) (p : ℕ × ℕ)
+  → p.0 ≡ r → c ≤ p.1 → p.1 < c + length row → mem_pair (cols_from r c row) p ≡ true
+mem_cols_from_of r c [] p h0 h1 h2 = absurd (omega only (h1, h2))
+mem_cols_from_of r c (x ∷ xs) p h0 h1 h2 =
+  let hcases : (p.1 ≡ c) ⊎ (c < p.1) = omega (h1) in
+  elim hcases [
+    inl hp1 ↦ grind only (h0, hp1)
+  | inr hp1 ↦
+      let hmem : mem_pair (cols_from r (suc c) xs) p ≡ true =
+        mem_cols_from_of r (suc c) xs p h0 (omega only (hp1)) (grind only (h2, lengths)) in
+      let hfalse : eq_pair (r, c) p ≡ false = grind only (hp1, h0) in
+      grind only (hmem, hfalse)
+  ]
+
+pub mem_cells_from_inv : (r0 : ℕ) (rows : List (List ℕ)) (p : ℕ × ℕ)
+  → mem_pair (cells_from r0 rows) p ≡ true
+    → (r c : ℕ) × r < length rows × c < length (get_or rows r []) × p ≡ (r0 + r, c)
+mem_cells_from_inv r0 [] p h = absurd (grind (h))
+mem_cells_from_inv r0 (row ∷ rows) p h =
+  elim (mem_pair_append_inv (cols_from r0 0 row) (cells_from (suc r0) rows) p h) [
+    inl hcols ↦
+      let hb = mem_cols_from_inv r0 0 row p hcols in
+      (0, p.1, grind only (lengths), grind only (hb.2, lengths), grind only (hb.0))
+  | inr htail ↦
+      let (r, c, hr, hc, hp) = mem_cells_from_inv (suc r0) rows p htail in
+      (suc r, c, grind only (hr, lengths), hc, grind only (hp))
+  ]
+
+pub mem_cells_from_of : (r0 : ℕ) (rows : List (List ℕ)) (r c : ℕ) (p : ℕ × ℕ)
+  → r < length rows → c < length (get_or rows r []) → p ≡ (r0 + r, c)
+  → mem_pair (cells_from r0 rows) p ≡ true
+mem_cells_from_of r0 [] r c p hr hc hp = absurd (grind (hr, lengths))
+mem_cells_from_of r0 (row ∷ rows) r c p hr hc hp =
+  let hcases : (r ≡ 0) ⊎ (0 < r) = omega (hr) in
+  elim hcases [
+    inl hr0 ↦
+      mem_pair_append_left (cols_from r0 0 row) (cells_from (suc r0) rows) p
+        (mem_cols_from_of r0 0 row p (grind only (hr0, hp)) (omega) (grind only (hr0, hc, hp, lengths)))
+  | inr hr0 ↦
+      mem_pair_append_right (cols_from r0 0 row) (cells_from (suc r0) rows) p
+        (mem_cells_from_of (suc r0) rows (r - 1) c p
+          (grind only (hr, hr0, lengths))
+          (grind only (hr0, hc))
+          (grind only (hp, hr0)))
+  ]
+
+pub mem_cells_of : (g : List (List ℕ)) (p : ℕ × ℕ)
+  → mem_pair (cells_of g) p ≡ true → p.0 < length g × p.1 < length (get_or g p.0 [])
+mem_cells_of g p h =
+  let (r, c, hr, hc, hp) = mem_cells_from_inv 0 g p h in
+  (grind only (hr, hp), grind only (hc, hp))
+
+pub mem_of_mem_cells : (g : List (List ℕ)) (p : ℕ × ℕ)
+  → p.0 < length g → p.1 < length (get_or g p.0 []) → mem_pair (cells_of g) p ≡ true
+mem_of_mem_cells g p h1 h2 =
+  mem_cells_from_of 0 g p.0 p.1 p h1 h2 (grind only (h1))
+
+-- Prefixes of the cell list.
+
+pub get_or_take : (g : List (List ℕ)) (r i : ℕ) → i < r → i < length g
+  → get_or (take r g) i [] ≡ get_or g i []
+get_or_take g r i hir hig =
+  let h1 : get_elem? (take r g) i ≡ Some (get_or (take r g) i []) =
+    get_elem?-eq-get_or (take r g) [] (grind only (length-take r g, hir, hig)) in
+  let h2 : get_elem? (take r g) i ≡ Some (get_or g i []) =
+    grind only (at_take g r i hir, get_elem?-eq-get_or g [] hig) in
+  grind only (h1, h2)
+
+pub take_suc_app : (row : List ℕ) (c : ℕ) → c < length row
+  → take (suc c) row ≡ take c row ++ [ get_or row c 0 ]
+take_suc_app row c hc =
+  let e : suc c ≡ c + 1 = omega in
+  ap (λ (n : ℕ). take n row) e ∙ take_next row c (get_elem?-eq-get_or row 0 hc)
+
+pub cols_from_app : (r c : ℕ) (xs ys : List ℕ)
+  → cols_from r c (xs ++ ys) ≡ cols_from r c xs ++ cols_from r (c + length xs) ys
+cols_from_app r c [] ys =
+  let e : c + 0 ≡ c = omega in
+  ap (λ (n : ℕ). cols_from r n ys) (sym e)
+cols_from_app r c (x ∷ xs) ys =
+  let ih = cols_from_app r (suc c) xs ys in
+  let e : c + length (x ∷ xs) ≡ suc c + length xs = omega in
+  grind (ih, e, lengths)
+
+pub cells_from_app : (r : ℕ) (xs ys : List (List ℕ))
+  → cells_from r (xs ++ ys) ≡ cells_from r xs ++ cells_from (r + length xs) ys
+cells_from_app r [] ys =
+  let e : r + 0 ≡ r = omega in
+  ap (λ (n : ℕ). cells_from n ys) (sym e)
+cells_from_app r (row ∷ rows) ys =
+  let ih = cells_from_app (suc r) rows ys in
+  let e : r + length (row ∷ rows) ≡ suc r + length rows = omega in
+  grind (ih, e, append_assoc, lengths)
+
+pub cols_from_take_suc : (r c : ℕ) (row : List ℕ) → c < length row
+  → cols_from r 0 (take (suc c) row) ≡ cols_from r 0 (take c row) ++ [ (r, c) ]
+cols_from_take_suc r c row hc =
+  grind (take_suc_app row c hc, cols_from_app r 0 (take c row) [ get_or row c 0 ],
+    length-take_of_le c row (omega (hc)))
+
+pub cells_before_succ : (g : List (List ℕ)) (r c : ℕ) → c < length (get_or g r [])
+  → cells_before g r (suc c) ≡ cells_before g r c ++ [ (r, c) ]
+cells_before_succ g r c hc =
+  grind (cols_from_take_suc r c (get_or g r []) hc, append_assoc)
+
+pub cells_before_next_row : (g : List (List ℕ)) (r : ℕ) → r < length g
+  → cells_before g (suc r) 0 ≡ cells_before g r (length (get_or g r []))
+cells_before_next_row g r hr =
+  let htake : take (suc r) g ≡ take r g ++ [ get_or g r [] ] =
+    let e : suc r ≡ r + 1 = omega in
+    ap (λ (n : ℕ). take n g) e ∙ take_next g r (get_elem?-eq-get_or g [] hr) in
+  grind (htake, cells_from_app 0 (take r g) [ get_or g r [] ],
+    length-take_of_le r g (omega (hr)), take-length (get_or g r []), append-nil)
+
+pub cells_before_at_end : (g : List (List ℕ))
+  → cells_before g (length g) 0 ≡ cells_of g
+cells_before_at_end g =
+  ap (λ (rows : List (List ℕ)). cells_from 0 rows ++ cols_from (length g) 0 (take 0 (get_or g (length g) [])))
+    (take-length g)
+  ∙ append-nil (cells_from 0 g)
+
+pub mem_cells_before_inv : (g : List (List ℕ)) (r c : ℕ) (p : ℕ × ℕ)
+  → mem_pair (cells_before g r c) p ≡ true
+    → (p.0 < r × p.1 < length (get_or g p.0 []))
+      ⊎ (p.0 ≡ r × p.1 < c × p.1 < length (get_or g r []))
+mem_cells_before_inv g r c p h =
+  elim (mem_pair_append_inv (cells_from 0 (take r g)) (cols_from r 0 (take c (get_or g r []))) p h) [
+    inl hleft ↦
+      let (rr, cc, hr, hc, hp) = mem_cells_from_inv 0 (take r g) p hleft in
+      inl (grind only (hr, length-take r g, hp),
+        grind only (hc, hp, get_or_take g r rr (grind only (hr, length-take r g))
+          (grind only (hr, length-take r g))))
+  | inr hright ↦
+      let hb = mem_cols_from_inv r 0 (take c (get_or g r [])) p hright in
+      inr (hb.0, grind only (hb.2, length-take c (get_or g r [])), grind only (hb.2, length-take c (get_or g r [])))
+  ]
+
+pub row_in_bounds : (g : List (List ℕ)) (r c : ℕ) → c < length (get_or g r []) → r < length g
+row_in_bounds g r c hc =
+  let hcases : (r < length g) ⊎ (length g ≤ r) = omega in
+  elim hcases [
+    inl hr ↦ hr
+  | inr hr ↦ absurd (grind only (hc, get_or-eq_default g [] hr, lengths))
+  ]
+
+pub mem_cells_before_of : (g : List (List ℕ)) (r c : ℕ) (p : ℕ × ℕ)
+  → ((p.0 < r × p.1 < length (get_or g p.0 []))
+      ⊎ (p.0 ≡ r × p.1 < c × p.1 < length (get_or g r [])))
+    → mem_pair (cells_before g r c) p ≡ true
+mem_cells_before_of g r c p hor =
+  elim hor [
+    inl hb ↦
+      mem_pair_append_left (cells_from 0 (take r g)) (cols_from r 0 (take c (get_or g r []))) p
+        (mem_cells_from_of 0 (take r g) p.0 p.1 p
+          (grind only (hb.0, hb.1, row_in_bounds g p.0 p.1 hb.1, length-take r g))
+          (grind only (hb.1, get_or_take g r p.0 hb.0 (row_in_bounds g p.0 p.1 hb.1)))
+          (grind))
+  | inr hb ↦
+      mem_pair_append_right (cells_from 0 (take r g)) (cols_from r 0 (take c (get_or g r []))) p
+        (mem_cols_from_of r 0 (take c (get_or g r [])) p hb.0 (omega)
+          (grind only (hb.1, hb.2, length-take c (get_or g r []))))
+  ]
+
+-- Land, as a proposition and as a boolean.
+
+pub land_of_landb : (g : List (List ℕ)) (r c : ℕ) → landb g r c ≡ true → land g r c
+land_of_landb g r c h = grind (h)
+
+pub landb_of_land : (g : List (List ℕ)) (r c : ℕ) → land g r c → landb g r c ≡ true
+landb_of_land g r c hl = grind (hl)
+
+pub land_bounds : (g : List (List ℕ)) (r c : ℕ) → land g r c
+  → r < length g × c < length (get_or g r [])
+land_bounds g r c hl =
+  let hcases : (r < length g) ⊎ (length g ≤ r) = omega in
+  elim hcases [
+    inl hr ↦
+      let hcases2 : (c < length (get_or g r [])) ⊎ (length (get_or g r []) ≤ c) = omega in
+      elim hcases2 [
+        inl hc ↦ (hr, hc)
+      | inr hc ↦ absurd (grind only (hl, get_or-eq_default (get_or g r []) 0 hc))
+      ]
+  | inr hr ↦
+      let erow : List ℕ = [] in
+      let h0 : length erow ≤ c = grind (lengths) in
+      absurd (grind only (hl, get_or-eq_default g [] hr, get_or-eq_default erow 0 h0))
+  ]
+
+-- Adjacency and connectivity algebra.
+
+pub adj_symm : (r c r2 c2 : ℕ) → adj r c r2 c2 → adj r2 c2 r c
+adj_symm r c r2 c2 h = elim h [
+    inl h1 ↦ grind (h1)
+  | inr h2 ↦ elim h2 [
+      inl h2a ↦ grind (h2a)
+    | inr h3 ↦ elim h3 [
+        inl h3a ↦ grind (h3a)
+      | inr h4 ↦ grind (h4)
+      ]
+    ]
+  ]
+
+pub adj_of_adjb : (p q : ℕ × ℕ) → adjb p q ≡ true → adj p.0 p.1 q.0 q.1
+adj_of_adjb p q h = grind (h)
+
+pub adjb_of_adj : (p q : ℕ × ℕ) → adj p.0 p.1 q.0 q.1 → adjb p q ≡ true
+adjb_of_adj p q h = elim h [
+    inl h1 ↦ grind (h1)
+  | inr h2 ↦ elim h2 [
+      inl h2a ↦ grind (h2a)
+    | inr h3 ↦ elim h3 [
+        inl h3a ↦ grind (h3a)
+      | inr h4 ↦ grind (h4)
+      ]
+    ]
+  ]
+
+pub adjb_symm : (p q : ℕ × ℕ) → adjb p q ≡ true → adjb q p ≡ true
+adjb_symm p q h = adjb_of_adj q p (adj_symm p.0 p.1 q.0 q.1 (adj_of_adjb p q h))
+
+pub conn_land : (g : List (List ℕ)) (a1 a2 b1 b2 : ℕ) → Conn g a1 a2 b1 b2
+  → land g a1 a2 × land g b1 b2
+conn_land g a1 a2 b1 b2 (here r c hl) = (hl, hl)
+conn_land g a1 a2 b1 b2 (move sr sc r c r2 c2 hsub hl ha) =
+  ((conn_land g sr sc r c hsub).0, hl)
+
+pub conn_trans : (g : List (List ℕ)) (a1 a2 b1 b2 c1 c2 : ℕ)
+  → Conn g b1 b2 c1 c2 → Conn g a1 a2 b1 b2 → Conn g a1 a2 c1 c2
+conn_trans g a1 a2 b1 b2 c1 c2 (here r c hl) h1 = h1
+conn_trans g a1 a2 b1 b2 c1 c2 (move sr sc r c r3 c3 hsub hl ha) h1 =
+  conn_move g a1 a2 r c r3 c3 (conn_trans g a1 a2 b1 b2 r c hsub h1) hl ha
+
+pub conn_symm : (g : List (List ℕ)) (a1 a2 b1 b2 : ℕ) → Conn g a1 a2 b1 b2
+  → Conn g b1 b2 a1 a2
+conn_symm g a1 a2 b1 b2 (here r c hl) = here r c hl
+conn_symm g a1 a2 b1 b2 (move sr sc r c r2 c2 hsub hl ha) =
+  conn_trans g r2 c2 r c sr sc (conn_symm g sr sc r c hsub)
+    (conn_move g r2 c2 r2 c2 r c (conn_here g r2 c2 hl)
+      (conn_land g sr sc r c hsub).1 (adj_symm r c r2 c2 ha))
+
+pub conn_inv : (g : List (List ℕ)) (a1 a2 b1 b2 : ℕ) → Conn g a1 a2 b1 b2
+  → (a1 ≡ b1 × a2 ≡ b2) ⊎ ((u1 u2 : ℕ) × Conn g a1 a2 u1 u2 × land g b1 b2 × adj u1 u2 b1 b2)
+conn_inv g a1 a2 b1 b2 (here r c hl) = inl (refl, refl)
+conn_inv g a1 a2 b1 b2 (move sr sc r c r2 c2 hsub hl ha) = inr (r, c, hsub, hl, ha)
+
+pub conn_inv_source : (g : List (List ℕ)) (a1 a2 b1 b2 : ℕ) → Conn g a1 a2 b1 b2
+  → (a1 ≡ b1 × a2 ≡ b2) ⊎ ((x1 x2 : ℕ) × adj a1 a2 x1 x2 × land g x1 x2 × Conn g x1 x2 b1 b2)
+conn_inv_source g a1 a2 b1 b2 (here r c hl) = inl (refl, refl)
+conn_inv_source g a1 a2 b1 b2 (move sr sc r c r2 c2 hsub hl ha) =
+  let ih = conn_inv_source g sr sc r c hsub in
+  elim ih [
+    inl h1 ↦ inr (r2, c2, grind only (h1.0, h1.1, ha), hl, conn_here g r2 c2 hl)
+  | inr hex ↦ inr (hex.0, hex.1, hex.2, hex.3,
+      conn_move g hex.0 hex.1 r c r2 c2 hex.4 hl ha)
+  ]
+
+-- Bounded reachability: step lemmas, monotonicity, and saturation.
+
+
+pub reachb_land_target : (g : List (List ℕ)) (k : ℕ) (p q : ℕ × ℕ)
+  → reachb g k p q ≡ true → landb g q.0 q.1 ≡ true
+reachb_land_target g zero p q h = grind only (h)
+reachb_land_target g (suc k) p q h =
+  let hcases = bool_cases (landb g q.0 q.1) in
+  elim hcases [
+    inl hl ↦ hl
+  | inr hl ↦ absurd (grind only (hl, h))
+  ]
+
+pub reachb_land_source : (g : List (List ℕ)) (k : ℕ) (p q : ℕ × ℕ)
+  → reachb g k p q ≡ true → landb g p.0 p.1 ≡ true
+reachb_land_source g zero p q h =
+  let hpq : p ≡ q = eq_pair_true p q (grind only (h)) in
+  grind only (hpq, reachb_land_target g zero p q h)
+reachb_land_source g (suc k) p q h =
+  let hcases = bool_cases (landb g q.0 q.1) in
+  elim hcases [
+    inl hl ↦
+      let hcases2 = bool_cases (reachb g k p q) in
+      elim hcases2 [
+        inl hk ↦ reachb_land_source g k p q hk
+      | inr hk ↦
+        let hor : anyb (cells_of g) (λ u. reachb g k p u && adjb u q) ≡ true =
+          grind only (hl, hk, h) in
+        let (u, hm, hu) = anyb_ex (cells_of g) (λ u. reachb g k p u && adjb u q) hor in
+        reachb_land_source g k p u (grind only (hu))
+      ]
+  | inr hl ↦ absurd (grind only (hl, h))
+  ]
+
+pub reachb_succ_inv : (g : List (List ℕ)) (k : ℕ) (p q : ℕ × ℕ)
+  → reachb g (suc k) p q ≡ true
+    → (reachb g k p q ≡ true)
+      ⊎ ((u : ℕ × ℕ) × mem_pair (cells_of g) u ≡ true × reachb g k p u ≡ true
+          × adjb u q ≡ true × landb g q.0 q.1 ≡ true)
+reachb_succ_inv g k p q h =
+  let hl : landb g q.0 q.1 ≡ true = reachb_land_target g (suc k) p q h in
+  let hor : (reachb g k p q || anyb (cells_of g) (λ u. reachb g k p u && adjb u q)) ≡ true =
+    grind only (hl, h) in
+  let hcases = bool_cases (reachb g k p q) in
+  elim hcases [
+    inl hk ↦ inl hk
+  | inr hk ↦
+    let (u, hm, hu) = anyb_ex (cells_of g) (λ u. reachb g k p u && adjb u q)
+      (grind only (hk, hor)) in
+    inr (u, hm, grind only (hu), grind only (hu), hl)
+  ]
+
+pub reachb_succ_of : (g : List (List ℕ)) (k : ℕ) (p q : ℕ × ℕ)
+  → reachb g k p q ≡ true → reachb g (suc k) p q ≡ true
+reachb_succ_of g k p q h =
+  grind only (h, reachb_land_target g k p q h)
+
+pub reachb_succ_of_step : (g : List (List ℕ)) (k : ℕ) (p u q : ℕ × ℕ)
+  → reachb g k p u ≡ true → mem_pair (cells_of g) u ≡ true → adjb u q ≡ true
+  → landb g q.0 q.1 ≡ true → reachb g (suc k) p q ≡ true
+reachb_succ_of_step g k p u q hu hm hadj hl =
+  grind only (hl, anyb_of_mem (cells_of g) (λ u. reachb g k p u && adjb u q) u hm
+    (grind only (hu, hadj)))
+
+pub reachb_mono_add : (g : List (List ℕ)) (m k : ℕ) (p q : ℕ × ℕ)
+  → reachb g k p q ≡ true → reachb g (k + m) p q ≡ true
+reachb_mono_add g zero k p q h =
+  let e : k + 0 ≡ k = omega in
+  grind only (e, h)
+reachb_mono_add g (suc m) k p q h =
+  let ih : reachb g (k + m) p q ≡ true = reachb_mono_add g m k p q h in
+  let e : k + suc m ≡ suc (k + m) = omega in
+  grind only (e, reachb_succ_of g (k + m) p q ih)
+
+pub reachb_mono : (g : List (List ℕ)) (k k2 : ℕ) (p q : ℕ × ℕ)
+  → k ≤ k2 → reachb g k p q ≡ true → reachb g k2 p q ≡ true
+reachb_mono g k k2 p q hle h =
+  let e : k + (k2 - k) ≡ k2 = omega (hle) in
+  grind only (e, reachb_mono_add g (k2 - k) k p q h)
+
+pub reachb_conn : (g : List (List ℕ)) (k : ℕ) (p q : ℕ × ℕ)
+  → landb g p.0 p.1 ≡ true → reachb g k p q ≡ true → Conn g p.0 p.1 q.0 q.1
+reachb_conn g zero p q hl h =
+  let hpq : p ≡ q = eq_pair_true p q (grind only (h)) in
+  let hq : landb g q.0 q.1 ≡ true = grind only (h) in
+  grind only (hpq, conn_here g q.0 q.1 (land_of_landb g q.0 q.1 hq))
+reachb_conn g (suc k) p q hl h =
+  elim (reachb_succ_inv g k p q h) [
+    inl hk ↦ reachb_conn g k p q hl hk
+  | inr hex ↦
+    conn_move g p.0 p.1 hex.0.0 hex.0.1 q.0 q.1
+      (reachb_conn g k p hex.0 hl hex.2)
+      (land_of_landb g q.0 q.1 hex.4)
+      (adj_of_adjb hex.0 q hex.3)
+  ]
+
+pub reachb_of_conn_aux : (g : List (List ℕ)) (a1 a2 b1 b2 : ℕ)
+  → Conn g a1 a2 b1 b2 → (k : ℕ) × reachb g k (a1, a2) (b1, b2) ≡ true
+reachb_of_conn_aux g a1 a2 b1 b2 (here r c hl) =
+  (0, grind only (eq_pair_refl (r, c), landb_of_land g r c hl))
+reachb_of_conn_aux g a1 a2 b1 b2 (move sr sc r c r2 c2 hsub hl ha) =
+  let (k, hk) = reachb_of_conn_aux g sr sc r c hsub in
+  let hb : (r < length g) × (c < length (get_or g r [])) =
+    land_bounds g r c (conn_land g sr sc r c hsub).1 in
+  (suc k, reachb_succ_of_step g k (sr, sc) (r, c) (r2, c2) hk
+    (mem_of_mem_cells g (r, c) hb.0 hb.1)
+    (adjb_of_adj (r, c) (r2, c2) ha)
+    (landb_of_land g r2 c2 hl))
+
+-- Saturation: by the number of cells, the reached set is closed under
+-- land neighbors, because each earlier step either saturated or grew
+-- the reached set, and growth is bounded by the cell count.
+
+pub reached_mem_inv : (g : List (List ℕ)) (k : ℕ) (p q : ℕ × ℕ)
+  → mem_pair (reached g k p) q ≡ true → mem_pair (cells_of g) q ≡ true × reachb g k p q ≡ true
+reached_mem_inv g k p q h = mem_filterb (reachb g k p) (cells_of g) q h
+
+pub reached_mem_of : (g : List (List ℕ)) (k : ℕ) (p q : ℕ × ℕ)
+  → mem_pair (cells_of g) q ≡ true → reachb g k p q ≡ true
+  → mem_pair (reached g k p) q ≡ true
+reached_mem_of g k p q hm hr = mem_of_filterb (reachb g k p) (cells_of g) q hm hr
+
+pub reached_length_le : (g : List (List ℕ)) (k : ℕ) (p : ℕ × ℕ)
+  → length (reached g k p) ≤ length (cells_of g)
+reached_length_le g k p = filterb_length_le (reachb g k p) (cells_of g)
+
+
+pub reached_succ_inv : (g : List (List ℕ)) (k : ℕ) (p q : ℕ × ℕ)
+  → mem_pair (reached g (suc k) p) q ≡ true
+    → (mem_pair (reached g k p) q ≡ true)
+      ⊎ ((u : ℕ × ℕ) × mem_pair (reached g k p) u ≡ true × adjb u q ≡ true
+          × landb g q.0 q.1 ≡ true)
+reached_succ_inv g k p q h =
+  let hinv = reached_mem_inv g (suc k) p q h in
+  elim (reachb_succ_inv g k p q hinv.1) [
+    inl hk ↦ inl (reached_mem_of g k p q hinv.0 hk)
+  | inr hex ↦ inr (hex.0, reached_mem_of g k p hex.0 hex.1 hex.2, hex.3, hex.4)
+  ]
+
+pub reached_length_lt_of_witness : (g : List (List ℕ)) (k : ℕ) (p q : ℕ × ℕ)
+  → mem_pair (reached g (suc k) p) q ≡ true → (mem_pair (reached g k p) q ≢ true)
+  → length (reached g k p) < length (reached g (suc k) p)
+reached_length_lt_of_witness g k p q hm hnot =
+  let hinv = reached_mem_inv g (suc k) p q hm in
+  filterb_length_lt (reachb g k p) (reachb g (suc k) p) (cells_of g)
+    (λ x hx hf. reachb_succ_of g k p x hf)
+    (q, hinv.0, hinv.1, λ hr. hnot (reached_mem_of g k p q hinv.0 hr))
+
+pub saturated_or_grow : (g : List (List ℕ)) (p : ℕ × ℕ)
+  → landb g p.0 p.1 ≡ true → (i : ℕ)
+    → ((u v : ℕ × ℕ) → mem_pair (reached g i p) u ≡ true → adjb u v ≡ true
+        → landb g v.0 v.1 ≡ true → mem_pair (reached g i p) v ≡ true)
+      ⊎ (i < length (reached g i p))
+saturated_or_grow g p hl zero =
+  inr (length_pos_of_mem (reached g zero p) p
+    (reached_mem_of g zero p p
+      (mem_of_mem_cells g p (land_bounds g p.0 p.1 (land_of_landb g p.0 p.1 hl)).0
+        (land_bounds g p.0 p.1 (land_of_landb g p.0 p.1 hl)).1)
+      (grind only (eq_pair_refl p, hl))))
+saturated_or_grow g p hl (suc i) =
+  elim (saturated_or_grow g p hl i) [
+    inl hsat ↦
+      inl (λ u v hu hadj hlv.
+        let hu_mem : mem_pair (reached g i p) u ≡ true =
+          elim (reached_succ_inv g i p u hu) [
+            inl hu_i ↦ hu_i
+          | inr hex ↦ hsat hex.0 u hex.1 hex.2 hex.3
+          ] in
+        let hv_i : mem_pair (reached g i p) v ≡ true = hsat u v hu_mem hadj hlv in
+        let hinv = reached_mem_inv g i p v hv_i in
+        reached_mem_of g (suc i) p v hinv.0 (reachb_succ_of g i p v hinv.1))
+  | inr hgrow ↦
+      let hdec : ((q : ℕ × ℕ) → mem_pair (reached g (suc i) p) q ≡ true
+            → mem_pair (reached g i p) q ≡ true)
+          ⊎ ((q : ℕ × ℕ) × mem_pair (reached g (suc i) p) q ≡ true
+            × (mem_pair (reached g i p) q ≢ true)) =
+        let hcases = bool_cases (anyb (cells_of g)
+          (λ q. reachb g (suc i) p q && not (reachb g i p q))) in
+        elim hcases [
+          inl htrue ↦
+            let (q, hm, hq) = anyb_ex (cells_of g)
+              (λ q. reachb g (suc i) p q && not (reachb g i p q)) htrue in
+            inr (q, reached_mem_of g (suc i) p q hm (grind only (hq)),
+              λ hmem. absurd (grind only (hq, (reached_mem_inv g i p q hmem).1)))
+        | inr hfalse ↦
+            inl (λ q hqmem.
+              let hq = reached_mem_inv g (suc i) p q hqmem in
+              reached_mem_of g i p q hq.0
+                (grind only (hq.1, anyb_false_all (cells_of g)
+                  (λ q. reachb g (suc i) p q && not (reachb g i p q)) q hfalse hq.0)))
+        ] in
+      elim hdec [
+        inl hsub ↦
+          inl (λ u v hu hadj hlv.
+            let hu_i : mem_pair (reached g i p) u ≡ true = hsub u hu in
+            let hui = reached_mem_inv g i p u hu_i in
+            let hbv = land_bounds g v.0 v.1 (land_of_landb g v.0 v.1 hlv) in
+            reached_mem_of g (suc i) p v
+              (mem_of_mem_cells g v hbv.0 hbv.1)
+              (reachb_succ_of_step g i p u v hui.1 hui.0 hadj hlv))
+      | inr hex ↦
+          inr (omega only (hgrow, reached_length_lt_of_witness g i p hex.0 hex.1 hex.2))
+      ]
+  ]
+
+pub saturated_at : (g : List (List ℕ)) (p : ℕ × ℕ)
+  → landb g p.0 p.1 ≡ true
+  → (u v : ℕ × ℕ) → mem_pair (reached g (length (cells_of g)) p) u ≡ true
+    → adjb u v ≡ true → landb g v.0 v.1 ≡ true
+    → mem_pair (reached g (length (cells_of g)) p) v ≡ true
+saturated_at g p hl =
+  elim (saturated_or_grow g p hl (length (cells_of g))) [
+    inl hsat ↦ hsat
+  | inr hlen ↦ absurd (omega only (hlen, reached_length_le g (length (cells_of g)) p))
+  ]
+
+pub mem_reached_of_reachb_add : (g : List (List ℕ)) (p q : ℕ × ℕ)
+  → landb g p.0 p.1 ≡ true → (m : ℕ)
+  → reachb g (length (cells_of g) + m) p q ≡ true
+  → mem_pair (reached g (length (cells_of g)) p) q ≡ true
+mem_reached_of_reachb_add g p q hl zero hm =
+  let e : length (cells_of g) + 0 ≡ length (cells_of g) = omega in
+  reached_mem_of g (length (cells_of g)) p q
+    (mem_of_mem_cells g q
+      (land_bounds g q.0 q.1 (land_of_landb g q.0 q.1 (reachb_land_target g (length (cells_of g) + 0) p q hm))).0
+      (land_bounds g q.0 q.1 (land_of_landb g q.0 q.1 (reachb_land_target g (length (cells_of g) + 0) p q hm))).1)
+    (grind only (e, hm))
+mem_reached_of_reachb_add g p q hl (suc m) hm =
+  let e : length (cells_of g) + suc m ≡ suc (length (cells_of g) + m) = omega in
+  let hsucc : reachb g (suc (length (cells_of g) + m)) p q ≡ true = grind only (e, hm) in
+  elim (reachb_succ_inv g (length (cells_of g) + m) p q hsucc) [
+    inl hk ↦ mem_reached_of_reachb_add g p q hl m hk
+  | inr hex ↦
+    let hu_mem : mem_pair (reached g (length (cells_of g)) p) hex.0 ≡ true =
+      mem_reached_of_reachb_add g p hex.0 hl m hex.2 in
+    saturated_at g p hl hex.0 q hu_mem hex.3 hex.4
+  ]
+
+pub mem_reached_of_reachb : (g : List (List ℕ)) (k : ℕ) (p q : ℕ × ℕ)
+  → landb g p.0 p.1 ≡ true → reachb g k p q ≡ true
+  → mem_pair (reached g (length (cells_of g)) p) q ≡ true
+mem_reached_of_reachb g k p q hl h =
+  let hmemq : mem_pair (cells_of g) q ≡ true =
+    mem_of_mem_cells g q
+      (land_bounds g q.0 q.1 (land_of_landb g q.0 q.1 (reachb_land_target g k p q h))).0
+      (land_bounds g q.0 q.1 (land_of_landb g q.0 q.1 (reachb_land_target g k p q h))).1 in
+  let hcases : (k ≤ length (cells_of g)) ⊎ (length (cells_of g) < k) = omega in
+  elim hcases [
+    inl hle ↦ reached_mem_of g (length (cells_of g)) p q hmemq
+      (reachb_mono g k (length (cells_of g)) p q hle h)
+  | inr hgt ↦
+    let e : length (cells_of g) + (k - length (cells_of g)) ≡ k = omega (hgt) in
+    mem_reached_of_reachb_add g p q hl (k - length (cells_of g)) (grind only (e, h))
+  ]
+
+pub connb_of_Conn : (g : List (List ℕ)) (a1 a2 b1 b2 : ℕ)
+  → Conn g a1 a2 b1 b2 → connb g (a1, a2) (b1, b2) ≡ true
+connb_of_Conn g a1 a2 b1 b2 h =
+  let (k, hk) = reachb_of_conn_aux g a1 a2 b1 b2 h in
+  (reached_mem_inv g (length (cells_of g)) (a1, a2) (b1, b2)
+    (mem_reached_of_reachb g k (a1, a2) (b1, b2)
+      (landb_of_land g a1 a2 (conn_land g a1 a2 b1 b2 h).0) hk)).1
+
+pub connb_conn : (g : List (List ℕ)) (p q : ℕ × ℕ)
+  → connb g p q ≡ true → Conn g p.0 p.1 q.0 q.1
+connb_conn g p q h =
+  reachb_conn g (length (cells_of g)) p q (reachb_land_source g (length (cells_of g)) p q h) h
+
+pub connb_iff_Conn : (g : List (List ℕ)) (p q : ℕ × ℕ)
+  → (connb g p q ≡ true → Conn g p.0 p.1 q.0 q.1)
+    × (Conn g p.0 p.1 q.0 q.1 → connb g p q ≡ true)
+connb_iff_Conn g p q = (connb_conn g p q, λ h. connb_of_Conn g p.0 p.1 q.0 q.1 h)
+
+pub connb_refl : (g : List (List ℕ)) (p : ℕ × ℕ)
+  → landb g p.0 p.1 ≡ true → connb g p p ≡ true
+connb_refl g p hl = connb_of_Conn g p.0 p.1 p.0 p.1 (conn_here g p.0 p.1 (land_of_landb g p.0 p.1 hl))
+
+pub connb_step : (g : List (List ℕ)) (p u v : ℕ × ℕ)
+  → connb g p u ≡ true → adjb u v ≡ true → landb g v.0 v.1 ≡ true
+  → connb g p v ≡ true
+connb_step g p u v hu hadj hlv =
+  connb_of_Conn g p.0 p.1 v.0 v.1
+    (conn_move g p.0 p.1 u.0 u.1 v.0 v.1 (connb_conn g p u hu)
+      (land_of_landb g v.0 v.1 hlv) (adj_of_adjb u v hadj))
+
+pub connb_symm : (g : List (List ℕ)) (p q : ℕ × ℕ)
+  → connb g p q ≡ true → connb g q p ≡ true
+connb_symm g p q h = connb_of_Conn g q.0 q.1 p.0 p.1 (conn_symm g p.0 p.1 q.0 q.1 (connb_conn g p q h))
+
+pub connb_trans : (g : List (List ℕ)) (p u v : ℕ × ℕ)
+  → connb g p u ≡ true → connb g u v ≡ true → connb g p v ≡ true
+connb_trans g p u v hpu huv =
+  connb_of_Conn g p.0 p.1 v.0 v.1
+    (conn_trans g p.0 p.1 u.0 u.1 v.0 v.1 (connb_conn g u v huv) (connb_conn g p u hpu))
+
+pub connb_land : (g : List (List ℕ)) (p q : ℕ × ℕ)
+  → connb g p q ≡ true → landb g p.0 p.1 ≡ true × landb g q.0 q.1 ≡ true
+connb_land g p q h =
+  (reachb_land_source g (length (cells_of g)) p q h,
+    reachb_land_target g (length (cells_of g)) p q h)
+
+pub connb_inv_target : (g : List (List ℕ)) (p q : ℕ × ℕ)
+  → connb g p q ≡ true
+    → (p ≡ q) ⊎ ((u : ℕ × ℕ) × connb g p u ≡ true × adjb u q ≡ true × landb g q.0 q.1 ≡ true)
+connb_inv_target g p q h =
+  elim (conn_inv g p.0 p.1 q.0 q.1 (connb_conn g p q h)) [
+    inl h1 ↦ inl (grind only (h1.0, h1.1))
+  | inr hex ↦ inr ((hex.0, hex.1), connb_of_Conn g p.0 p.1 hex.0 hex.1 hex.2,
+      adjb_of_adj (hex.0, hex.1) q hex.4, landb_of_land g q.0 q.1 hex.3)
+  ]
+
+pub connb_inv_source : (g : List (List ℕ)) (p q : ℕ × ℕ)
+  → connb g p q ≡ true
+    → (p ≡ q) ⊎ ((x : ℕ × ℕ) × adjb p x ≡ true × landb g x.0 x.1 ≡ true × connb g x q ≡ true)
+connb_inv_source g p q h =
+  elim (conn_inv_source g p.0 p.1 q.0 q.1 (connb_conn g p q h)) [
+    inl h1 ↦ inl (grind only (h1.0, h1.1))
+  | inr hex ↦ inr ((hex.0, hex.1), adjb_of_adj p (hex.0, hex.1) hex.2,
+      landb_of_land g hex.0 hex.1 hex.3, connb_of_Conn g hex.0 hex.1 q.0 q.1 hex.4)
+  ]
+
+-- Label grids: setting one cell, and counting nonzero labels.
+
+mod _ {A : Type 0} where
+  pub get_or_set_same : (xs : List A) (i : ℕ) (v d : A) → i < length xs
+    → get_or (set xs i v) i d ≡ v
+  get_or_set_same [] i v d h = absurd (grind (h, lengths))
+  get_or_set_same (x ∷ xs) zero v d h = refl
+  get_or_set_same (x ∷ xs) (suc i) v d h = get_or_set_same xs i v d (grind only (h, lengths))
+
+  pub get_or_set_other : (xs : List A) (i : ℕ) (v : A) (j : ℕ) (d : A) → j ≢ i
+    → get_or (set xs i v) j d ≡ get_or xs j d
+  get_or_set_other [] i v j d h = refl
+  get_or_set_other (x ∷ xs) zero v zero d h = absurd (h refl)
+  get_or_set_other (x ∷ xs) zero v (suc j) d h = refl
+  get_or_set_other (x ∷ xs) (suc i) v zero d h = refl
+  get_or_set_other (x ∷ xs) (suc i) v (suc j) d h =
+    get_or_set_other xs i v j d (λ he. h (ap suc he))
+
+pub label_of_set_cell_same : (labels : List (List ℕ)) (r c v : ℕ)
+  → r < length labels → c < length (get_or labels r [])
+  → label_of (set labels r (set (get_or labels r []) c v)) (r, c) ≡ v
+label_of_set_cell_same labels r c v hr hc =
+  grind only (get_or_set_same labels r (set (get_or labels r []) c v) [] hr,
+    get_or_set_same (get_or labels r []) c v 0 hc)
+
+pub label_of_set_cell_other : (labels : List (List ℕ)) (r c v : ℕ) (p : ℕ × ℕ)
+  → p.0 < length labels → p ≢ (r, c)
+  → label_of (set labels r (set (get_or labels r []) c v)) p ≡ label_of labels p
+label_of_set_cell_other labels r c v p hp0 hpne =
+  let hcases : (p.0 ≡ r) ⊎ (p.0 ≢ r) = same_or_not p.0 r in
+  elim hcases [
+    inl hpr ↦
+      let hpc : p.1 ≢ c = λ hc. hpne (grind only (hpr, hc)) in
+      grind only (hpr, get_or_set_same labels r (set (get_or labels r []) c v) [] (grind only (hpr, hp0)),
+        get_or_set_other (get_or labels r []) c v p.1 0 hpc)
+  | inr hpr ↦
+      grind only (get_or_set_other labels r (set (get_or labels r []) c v) p.0 [] hpr)
+  ]
+
+pub count_lab_row_set : (row : List ℕ) (c v : ℕ)
+  → get_elem? row c ≡ Some 0 → v ≢ 0
+  → count_lab_row (set row c v) ≡ suc (count_lab_row row)
+count_lab_row_set [] c v h hv = absurd (grind (elements, h))
+count_lab_row_set (x ∷ xs) zero v h hv =
+  let hx0 : x ≡ 0 = grind only (h) in
+  grind (hx0, hv)
+count_lab_row_set (x ∷ xs) (suc c) v h hv =
+  let ih : count_lab_row (set xs c v) ≡ suc (count_lab_row xs) =
+    count_lab_row_set xs c v (grind only (h)) hv in
+  let hcases = bool_cases (eqb x 0) in
+  elim hcases [
+    inl hx ↦ grind (hx, ih)
+  | inr hx ↦ grind (hx, ih)
+  ]
+
+pub count_lab_set : (g : List (List ℕ)) (r : ℕ) (row' : List ℕ) → r < length g
+  → count_lab (set g r row') + count_lab_row (get_or g r [])
+    ≡ count_lab_row row' + count_lab g
+count_lab_set [] r row' hr = absurd (grind (lengths, hr))
+count_lab_set (row ∷ rows) zero row' hr = omega
+count_lab_set (row ∷ rows) (suc r) row' hr =
+  let ih : count_lab (set rows r row') + count_lab_row (get_or rows r [])
+      ≡ count_lab_row row' + count_lab rows =
+    count_lab_set rows r row' (grind only (hr, lengths)) in
+  omega (ih)
+
+-- Stack and prefix membership helpers.
+
+
+pub drop_append_le : (n : ℕ) (xs ys : List (ℕ × ℕ)) → n ≤ length xs
+  → drop n (xs ++ ys) ≡ drop n xs ++ ys
+drop_append_le zero xs ys h = refl
+drop_append_le (suc n) [] ys h = absurd (omega only (h))
+drop_append_le (suc n) (x ∷ xs) ys h = drop_append_le n xs ys (grind only (h, lengths))
+
+
+
+pub repb_landb : (g : List (List ℕ)) (p : ℕ × ℕ)
+  → repb g p ≡ true → landb g p.0 p.1 ≡ true
+repb_landb g p h = grind only (h)
+
+pub repb_no_conn : (g : List (List ℕ)) (p q : ℕ × ℕ)
+  → repb g p ≡ true → mem_pair (cells_of g) q ≡ true → before q p ≡ true
+  → connb g q p ≡ false
+repb_no_conn g p q hr hm hb =
+  let hany : anyb (cells_of g) (λ q. before q p && connb g q p) ≡ false = grind only (hr) in
+  let hcomp : (before q p && connb g q p) ≡ false =
+    anyb_false_all (cells_of g) (λ q. before q p && connb g q p) q hany hm in
+  grind only (hb, hcomp)
+
+pub repb_of : (g : List (List ℕ)) (p : ℕ × ℕ)
+  → landb g p.0 p.1 ≡ true
+  → ((q : ℕ × ℕ) → mem_pair (cells_of g) q ≡ true → before q p ≡ true → connb g q p ≡ false)
+  → repb g p ≡ true
+repb_of g p hl hno =
+  let hany : anyb (cells_of g) (λ q. before q p && connb g q p) ≡ false =
+    anyb_all_false (cells_of g) (λ q. before q p && connb g q p)
+      (λ q hq. grind only (hno q hq)) in
+  grind only (hl, hany)
+
+pub same_rows_mk : (xs ys : List (List ℕ))
+  → length xs ≡ length ys
+  → ((i : ℕ) → i < length ys → length (get_or xs i []) ≡ length (get_or ys i []))
+  → same_rows xs ys
+same_rows_mk xs ys hlen hall i =
+  let hcases : (i < length ys) ⊎ (length ys ≤ i) = omega in
+  elim hcases [
+    inl hi ↦ hall i hi
+  | inr hi ↦
+      let hxs : get_or xs i [] ≡ [] = get_or-eq_default xs [] (grind only (hi, hlen)) in
+      let hys : get_or ys i [] ≡ [] = get_or-eq_default ys [] hi in
+      grind only (hxs, hys, lengths)
+  ]
+
+pub drop_len_nil : (n : ℕ) (xs : List (ℕ × ℕ)) → length xs ≤ n → drop n xs ≡ []
+drop_len_nil zero [] h = refl
+drop_len_nil zero (_ ∷ _) h = absurd (omega only (h))
+drop_len_nil (suc n) [] h = refl
+drop_len_nil (suc n) (x ∷ xs) h = drop_len_nil n xs (grind only (h, lengths))
+
+
+pub count_islands_empty : count_islands [] ≡ 0
+count_islands_empty = refl
+
+pub count_islands_of_width_zero : (g : List (List ℕ))
+  → rectangular g → width g ≡ 0 → count_islands g ≡ 0
+count_islands_of_width_zero g hrect hwidth =
+  let hnone : filterb (repb g) (cells_of g) ≡ [] =
+    filterb_none (repb g) (cells_of g) (λ p hp.
+      let hb = mem_cells_of g p hp in
+      let hrowlen : length (get_or g p.0 []) ≡ 0 =
+        grind only (hrect p.0 (get_or g p.0 []) (get_elem?-eq-get_or g [] hb.0), hwidth) in
+      absurd (omega only (hb.1, hrowlen))) in
+  grind only (hnone)
+
+-- Membership by index, drop membership, and prefix lengths.
+
+pub mem_pair_of_get : (xs : List (ℕ × ℕ)) (i : ℕ) (w : ℕ × ℕ)
+  → get_elem? xs i ≡ Some w → mem_pair xs w ≡ true
+mem_pair_of_get [] i w h = absurd (grind (elements, h))
+mem_pair_of_get (x ∷ xs) zero w h =
+  let hw : w ≡ x = grind only (h) in
+  grind only (hw, eq_pair_refl w)
+mem_pair_of_get (x ∷ xs) (suc i) w h =
+  grind only (mem_pair_of_get xs i w h)
+
+pub mem_pair_drop_of_get : (xs : List (ℕ × ℕ)) (i : ℕ) (w : ℕ × ℕ)
+  → get_elem? xs i ≡ Some w → mem_pair (drop i xs) w ≡ true
+mem_pair_drop_of_get xs i w h =
+  let hd : drop i xs ≡ w ∷ drop (i + 1) xs = drop_next xs i h in
+  grind only (hd, eq_pair_refl w)
+
+pub drop_eq_nil_of_length_le : (xs : List (ℕ × ℕ)) (k : ℕ)
+  → length xs ≤ k → drop k xs ≡ []
+drop_eq_nil_of_length_le xs zero h = is_nil xs (omega only (h))
+drop_eq_nil_of_length_le [] (suc k) h = refl
+drop_eq_nil_of_length_le (x ∷ xs) (suc k) h =
+  drop_eq_nil_of_length_le xs k (grind only (h, lengths))
+
+pub length_le_of_dropmem : (xs ys : List (ℕ × ℕ))
+  → ((k : ℕ) (w : ℕ × ℕ) → mem_pair (drop k xs) w ≡ true
+      → mem_pair (drop k ys) w ≡ true)
+  → length xs ≤ length ys
+length_le_of_dropmem xs ys h =
+  let hcases : (length xs ≤ length ys) ⊎ (length ys < length xs) = omega in
+  elim hcases [
+    inl hle ↦ hle
+  | inr hlt ↦
+      let hle : length ys ≤ length ys = omega in
+      let (w, hw) = has_some xs (length ys) hlt in
+      let hm1 : mem_pair (drop (length ys) xs) w ≡ true =
+        mem_pair_drop_of_get xs (length ys) w hw in
+      let hm2 : mem_pair (drop (length ys) ys) w ≡ true = h (length ys) w hm1 in
+      let hnil : drop (length ys) ys ≡ [] =
+        drop_eq_nil_of_length_le ys (length ys) hle in
+      absurd (grind only (hm2, hnil))
+  ]
+
+-- Nonzero label counts are bounded by the number of cells.
+
+pub count_lab_row_le : (row : List ℕ) → count_lab_row row ≤ length row
+count_lab_row_le [] = omega
+count_lab_row_le (l ∷ ls) =
+  let hcases = bool_cases (eqb l 0) in
+  let ih : count_lab_row ls ≤ length ls = count_lab_row_le ls in
+  elim hcases [
+    inl h0 ↦ grind only (h0, ih, lengths)
+  | inr h0 ↦ grind only (h0, ih, lengths)
+  ]
+
+pub length_cols_from : (r c : ℕ) (row : List ℕ)
+  → length (cols_from r c row) ≡ length row
+length_cols_from r c [] = refl
+length_cols_from r c (_ ∷ rest) =
+  grind only (length_cols_from r (suc c) rest, lengths)
+
+pub count_lab_of_same_rows_nil : (xs : List (List ℕ))
+  → same_rows xs [] → count_lab xs ≡ 0
+count_lab_of_same_rows_nil [] h = refl
+count_lab_of_same_rows_nil (x ∷ xs) h =
+  let hx : length x ≡ 0 = grind only (h 0) in
+  let hxs : same_rows xs [] = λ i. h (suc i) in
+  grind only (count_lab_of_same_rows_nil xs hxs, is_nil x hx, lengths)
+
+pub count_lab_le_cells_from : (xs g : List (List ℕ)) (r : ℕ)
+  → same_rows xs g → count_lab xs ≤ length (cells_from r g)
+count_lab_le_cells_from [] g r h = omega
+count_lab_le_cells_from (x ∷ xs) [] r h =
+  let hc : count_lab (x ∷ xs) ≡ 0 = count_lab_of_same_rows_nil (x ∷ xs) h in
+  omega only (hc)
+count_lab_le_cells_from (x ∷ xs) (row ∷ rows) r h =
+  let hlen : length x ≡ length row = grind only (h 0) in
+  let htail : same_rows xs rows = λ i. h (suc i) in
+  let ih : count_lab xs ≤ length (cells_from (suc r) rows) =
+    count_lab_le_cells_from xs rows (suc r) htail in
+  let hrow : count_lab_row x ≤ length row =
+    grind only (count_lab_row_le x, hlen) in
+  let hcols : length (cols_from r 0 row) ≡ length row =
+    length_cols_from r 0 row in
+  grind only (hrow, ih, hcols, lengths)
+
+pub count_lab_le_cells : (xs g : List (List ℕ))
+  → same_rows xs g → count_lab xs ≤ length (cells_of g)
+count_lab_le_cells xs g h = count_lab_le_cells_from xs g zero h
+
+pub mem_pair_get : (xs : List (ℕ × ℕ)) (w : ℕ × ℕ)
+  → mem_pair xs w ≡ true → (i : ℕ) × (get_elem? xs i ≡ Some w × i < length xs)
+mem_pair_get [] w h = absurd (grind (h))
+mem_pair_get (x ∷ xs) w h =
+  let hcases = bool_cases (eq_pair x w) in
+  elim hcases [
+    inl hx ↦ (zero, (grind only (hx, eq_pair_true), omega))
+  | inr hx ↦
+      let (i, hi) = mem_pair_get xs w (grind only (hx, h)) in
+      (suc i, (grind only (hi.0), grind only (hi.1, lengths)))
+  ]
+
+pub mem_pair_drop_le_of_get : (xs : List (ℕ × ℕ)) (i k : ℕ) (w : ℕ × ℕ)
+  → k ≤ i → get_elem? xs i ≡ Some w → mem_pair (drop k xs) w ≡ true
+mem_pair_drop_le_of_get [] i k w hk h = absurd (grind (elements, h))
+mem_pair_drop_le_of_get xs zero k w hk h =
+  let hk0 : k ≡ 0 = omega only (hk) in
+  grind only (hk0, mem_pair_of_get xs zero w h)
+mem_pair_drop_le_of_get (x ∷ xs) (suc i) zero w hk h =
+  mem_pair_of_get (x ∷ xs) (suc i) w h
+mem_pair_drop_le_of_get (x ∷ xs) (suc i) (suc k) w hk h =
+  mem_pair_drop_le_of_get xs i k w (grind only (hk, lengths)) h
+
+pub get_drop_add : (xs : List (ℕ × ℕ)) (k j : ℕ) (w : ℕ × ℕ)
+  → get_elem? (drop k xs) j ≡ Some w → get_elem? xs (k + j) ≡ Some w
+get_drop_add [] k j w h = absurd (grind (elements, h))
+get_drop_add xs zero j w h = grind only (h)
+get_drop_add (x ∷ xs) (suc k) j w h = grind only (get_drop_add xs k j w h)
+
+pub length_le_of_getprefix : (xs ys : List (ℕ × ℕ))
+  → ((i : ℕ) (w : ℕ × ℕ) → get_elem? xs i ≡ Some w → get_elem? ys i ≡ Some w)
+  → length xs ≤ length ys
+length_le_of_getprefix xs ys h =
+  let hcases : (length xs ≤ length ys) ⊎ (length ys < length xs) = omega in
+  elim hcases [
+    inl hle ↦ hle
+  | inr hlt ↦
+      let hle : length ys ≤ length ys = omega in
+      let (w, hw) = has_some xs (length ys) hlt in
+      absurd (grind only (h (length ys) w hw, get_elem?-eq-none, hle, elements))
+  ]
+
+pub get_append_left : (xs ys : List (ℕ × ℕ)) (i : ℕ) (w : ℕ × ℕ)
+  → get_elem? xs i ≡ Some w → get_elem? (xs ++ ys) i ≡ Some w
+get_append_left [] ys i w h = absurd (grind (elements, h))
+get_append_left (x ∷ xs) ys zero w h = h
+get_append_left (x ∷ xs) ys (suc i) w h = get_append_left xs ys i w h
+
+pub mem_pair_take_of_get : (xs : List (ℕ × ℕ)) (k i : ℕ) (w : ℕ × ℕ)
+  → i < k → get_elem? xs i ≡ Some w → mem_pair (take k xs) w ≡ true
+mem_pair_take_of_get xs k i w hk h =
+  mem_pair_of_get (take k xs) i w (grind only (h, at_take xs k i hk))
+
+pub mem_pair_get_take : (xs : List (ℕ × ℕ)) (k : ℕ) (w : ℕ × ℕ)
+  → mem_pair (take k xs) w ≡ true → (i : ℕ) × (i < k × get_elem? xs i ≡ Some w)
+mem_pair_get_take xs k w h =
+  let (i, hi) = mem_pair_get (take k xs) w h in
+  let hik : i < k = grind only (hi.1, length-take k xs, lengths) in
+  (i, (hik, grind only (hi.0, at_take xs k i hik)))
+
+abbrev pub cells_fits : List (List ℕ) → Type 0
+cells_fits g = length (cells_of g) < 2 ^ 64
+
+pub length_cells_from_indep : (g : List (List ℕ)) (r r' : ℕ)
+  → length (cells_from r g) ≡ length (cells_from r' g)
+length_cells_from_indep [] r r' = refl
+length_cells_from_indep (row ∷ rows) r r' =
+  grind only (length_cells_from_indep rows (suc r) (suc r'),
+    length_cols_from r 0 row, length_cols_from r' 0 row, lengths)
+
+pub length_cells_before_lt : (g : List (List ℕ)) (r c : ℕ)
+  → r < length g → c < length (get_or g r [])
+  → length (cells_before g r c) < length (cells_of g)
+length_cells_before_lt [] r c hr hc = absurd (omega only (hr))
+length_cells_before_lt (row ∷ rows) zero c hr hc =
+  let hbefore : length (cells_before (row ∷ rows) 0 c)
+      ≡ length (cols_from 0 0 (take c row)) = refl in
+  let hof : length (cells_of (row ∷ rows))
+      ≡ length row + length (cells_of rows) =
+    grind only (length_cols_from 0 0 row, length_cells_from_indep rows 1 0, lengths) in
+  grind only (hbefore, hof, hc, length_cols_from 0 0 (take c row),
+    length-take_of_le c row (omega (hc)), lengths)
+length_cells_before_lt (row ∷ rows) (suc r) c hr hc =
+  let ih : length (cells_before rows r c) < length (cells_of rows) =
+    length_cells_before_lt rows r c (grind only (hr, lengths)) hc in
+  let hlen1 : length (cells_before (row ∷ rows) (suc r) c)
+      ≡ length row + length (cells_before rows r c) =
+    grind only (length_cols_from 0 0 row, length_cells_from_indep (take r rows) 1 0,
+      length_cols_from (suc r) 0 (take c (get_or rows r [])),
+      length_cols_from r 0 (take c (get_or rows r [])), lengths) in
+  let hof : length (cells_of (row ∷ rows))
+      ≡ length row + length (cells_of rows) =
+    grind only (length_cols_from 0 0 row, length_cells_from_indep rows 1 0, lengths) in
+  grind only (hlen1, hof, ih)
+
+pub mem_cells_before_succ_inv : (g : List (List ℕ)) (r c : ℕ) (p : ℕ × ℕ)
+  → c < length (get_or g r []) → mem_pair (cells_before g r (suc c)) p ≡ true
+  → mem_pair (cells_before g r c) p ≡ true ⊎ p ≡ (r, c)
+mem_cells_before_succ_inv g r c p hc h =
+  elim (mem_pair_append_inv (cells_before g r c) [(r, c)] p
+    (grind only (cells_before_succ g r c hc, h))) [
+    inl hold ↦ inl hold
+  | inr hnew ↦ inr (grind only (hnew, eq_pair_true))
+  ]
+
+pub length_cells_before_mono : (g : List (List ℕ)) (r c c' : ℕ)
+  → c ≤ c' → c' ≤ length (get_or g r [])
+  → length (cells_before g r c) ≤ length (cells_before g r c')
+length_cells_before_mono g r c zero hcc hclen =
+  let hc0 : c ≡ 0 = omega only (hcc) in
+  grind only (hc0)
+length_cells_before_mono g r c (suc c') hcc hclen =
+  let hcases : (c ≤ c') ⊎ (c ≡ suc c') = omega in
+  elim hcases [
+    inl hle ↦
+      let hlen_succ : length (cells_before g r (suc c'))
+          ≡ length (cells_before g r c') + 1 =
+        grind only (cells_before_succ g r c' (omega only (hclen)), lengths) in
+      let ih : length (cells_before g r c) ≤ length (cells_before g r c') =
+        length_cells_before_mono g r c c' hle (omega only (hclen)) in
+      grind only (hlen_succ, ih)
+  | inr heq ↦ grind only (heq)
+  ]
+
+pub length_cells_before_le : (g : List (List ℕ)) (r c : ℕ)
+  → length (cells_before g r c) ≤ length (cells_of g)
+length_cells_before_le [] r c =
+  let eg : List (List ℕ) = [] in
+  let er : List ℕ = [] in
+  let h1 : take r eg ≡ eg = grind (lengths) in
+  let h2 : take c er ≡ er = grind (lengths) in
+  grind only (h1, h2)
+length_cells_before_le (row ∷ rows) zero c =
+  let hbefore : length (cells_before (row ∷ rows) 0 c)
+      ≡ length (cols_from 0 0 (take c row)) = refl in
+  let hof : length (cells_of (row ∷ rows))
+      ≡ length row + length (cells_of rows) =
+    grind only (length_cols_from 0 0 row, length_cells_from_indep rows 1 0, lengths) in
+  grind only (hbefore, hof, length_cols_from 0 0 (take c row), length-take c row, lengths)
+length_cells_before_le (row ∷ rows) (suc r) c =
+  let ih : length (cells_before rows r c) ≤ length (cells_of rows) =
+    length_cells_before_le rows r c in
+  let hlen1 : length (cells_before (row ∷ rows) (suc r) c)
+      ≡ length row + length (cells_before rows r c) =
+    grind only (length_cols_from 0 0 row, length_cells_from_indep (take r rows) 1 0,
+      length_cols_from (suc r) 0 (take c (get_or rows r [])),
+      length_cols_from r 0 (take c (get_or rows r [])), lengths) in
+  let hof : length (cells_of (row ∷ rows))
+      ≡ length row + length (cells_of rows) =
+    grind only (length_cols_from 0 0 row, length_cells_from_indep rows 1 0, lengths) in
+  grind only (hlen1, hof, ih)

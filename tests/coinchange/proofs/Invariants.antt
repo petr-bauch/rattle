@@ -1,0 +1,49 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.coinchange.crate.given use min_coins-given
+from Rattle.coinchange.specs use CanMake, inf, opt_at
+from RattleGenerated.Prelude use length
+-- the imports above
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌&&◌, ◌%◌, ◌*◌, ◌*ℤ◌, ◌+◌,
+    ◌++◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set, take-append-drop
+from std.List use Perm, append-nil, append_assoc, map, reverse, ◌++◌
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- The DP table being filled with `inf`, then amount 0 set to 0, then
+-- each amount in turn relaxed over the coins. Inside the coin loop for
+-- amount `a`, `dp[a]` is no worse than every candidate from the coins
+-- processed so far, and is finite only when it is a making.
+abbrev pub min_coins {𝓁} : min_coins-given {𝓁, _}
+min_coins = record {
+  loop-x = λ now. length now.dp ≡ now.x
+    × now.x ≤ now.args.amount + 1
+    × ((i d : ℕ) → get_elem? now.dp i ≡ Some d → d ≡ inf);
+  loop-x-measure = λ now. now.amount + 1 - now.x;
+  loop-a = λ now. length now.dp ≡ now.args.amount + 1
+    × 1 ≤ now.a × now.a ≤ now.args.amount + 1
+    × ((x : ℕ) → x < now.a → opt_at now.args.coins.now now.dp x)
+    × ((x d : ℕ) → now.a ≤ x → get_elem? now.dp x ≡ Some d → d ≡ inf);
+  loop-a-measure = λ now. now.amount + 1 - now.a;
+  loop-j = λ now. length now.dp ≡ now.args.amount + 1
+    × 1 ≤ now.a × now.a ≤ now.args.amount
+    × ((x : ℕ) → x < now.a → opt_at now.args.coins.now now.dp x)
+    × ((d : ℕ) → get_elem? now.dp now.a ≡ Some d
+        → ((jj c e : ℕ) → jj < now.j → get_elem? now.args.coins.now jj ≡ Some c
+            → c ≤ now.a → get_elem? now.dp (now.a - c) ≡ Some e → e ≢ inf → d ≤ e + 1)
+          × (d ≡ inf ⊎ CanMake now.args.coins.now now.a d))
+    × ((x d : ℕ) → now.a < x → get_elem? now.dp x ≡ Some d → d ≡ inf);
+  loop-j-measure = λ now. length now.coins - now.j;
+}

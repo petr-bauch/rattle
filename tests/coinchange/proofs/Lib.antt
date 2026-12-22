@@ -1,0 +1,120 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_lists
+from Rattle.coinchange.crate.needs use
+    min_coins-loop-a-preserved-goal, min_coins-loop-j-preserved-goal, min_coins-loop-x-preserved-goal
+from Rattle.coinchange.specs use
+    CanMake, can_base, can_extend, can_le, cand_next, inf, opt_at, opt_at_of_candidates
+-- the imports above
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌&&◌, ◌%◌, ◌*◌, ◌*ℤ◌, ◌+◌,
+    ◌++◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_end, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set, take-append-drop
+from std.List use Perm, append-nil, append_assoc, map, reverse, ◌++◌
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub ruleset default_tactic =
+  (auto, with_elements, with_lists, elements, lengths, at_set_same, at_set_other, can_base, can_extend, can_le,
+    opt_at_of_candidates)
+
+pub min_coins-loop-x-preserved {𝓁} : min_coins-loop-x-preserved-goal {𝓁}
+min_coins-loop-x-preserved known =
+  grind (auto, with_elements, with_lists, elements, lengths, at_front, at_end,
+    known.loop-x.invariant, known.loop-x.invariant.1, known.push.ensures.value)
+
+pub min_coins-loop-j-preserved {𝓁} : min_coins-loop-j-preserved-goal {𝓁}
+min_coins-loop-j-preserved known =
+  elim known.if-c-a.branch [
+    inl way ↦ elim way.if-prev-lt4294967295.branch [
+      inl way2 ↦ elim way2.if-nd-deref.branch [
+        inl way3 ↦
+          let hopt2 : way.element-value-2.value ≡ inf
+              ⊎ CanMake known.args.coins.now (known.loop-a.a - known.element-coins.value)
+                way.element-value-2.value =
+            grind only (known.loop-j.invariant, way.if-c-a.is, known.requires.pos,
+              known.element-coins.is, way.element-value-2.is, way.deref-prev.ensures.value) in
+          let hcm : CanMake known.args.coins.now known.loop-a.a (way.element-value-2.value + 1) =
+            elim hopt2 [
+              inl hinf ↦ absurd (grind only (hinf, way2.if-prev-lt4294967295.is))
+            | inr hcan ↦ grind only (can_extend known.args.coins.now known.loop-j.j
+                known.element-coins.value (known.loop-a.a - known.element-coins.value)
+                way.element-value-2.value known.element-coins.is hcan, way.if-c-a.is)
+            ] in
+          grind (auto, with_elements, with_lists, elements, lengths, at_set_same, at_set_other,
+            known.loop-j.invariant, known.element-coins.is, known.requires.pos, way.if-c-a.is,
+            way.element-value-2.is, way.deref-prev.ensures.value, way2.nd.is,
+            way2.if-prev-lt4294967295.is, way2.element-value-3.is, way3.if-nd-deref.is,
+            way3.end-value-2, way3.deref_mut-then-nd-deref.ensures.before,
+            way3.deref_mut-then-nd-deref.ensures.after, way3.dp-is, hcm)
+      | inr way3 ↦
+          let hdp_a : get_elem? known.loop-j.dp known.loop-a.a ≡ Some way2.element-value-3.value =
+            grind only (way2.element-value-3.is, way2.deref.ensures.value) in
+          let hcur : (e : ℕ) → get_elem? known.loop-j.dp (known.loop-a.a - known.element-coins.value)
+              ≡ Some e → e ≢ inf → way2.element-value-3.value ≤ e + 1 =
+            λ e he _hne. grind only (he, way.element-value-2.is, way.deref-prev.ensures.value,
+              way2.nd.is, way3.if-nd-deref.is) in
+          let hbound : (d jj c e : ℕ) → get_elem? known.if-c-a.dp known.loop-a.a ≡ Some d
+              → jj < known.j.result
+              → get_elem? known.args.coins.now jj ≡ Some c → c ≤ known.loop-a.a
+              → get_elem? known.if-c-a.dp (known.loop-a.a - c) ≡ Some e → e ≢ inf
+              → d ≤ e + 1 =
+            λ d jj c e hd hjj hc hca he hne.
+              let hd2 : get_elem? known.loop-j.dp known.loop-a.a ≡ Some d =
+                grind only (way.dp-is, way2.dp-is, way3.dp-is, hd) in
+              let he2 : get_elem? known.loop-j.dp (known.loop-a.a - c) ≡ Some e =
+                grind only (way.dp-is, way2.dp-is, way3.dp-is, he) in
+              let hdv3 : d ≡ way2.element-value-3.value = grind only (hd2, hdp_a) in
+              let hsplit : jj < known.loop-j.j ⊎ jj ≡ known.loop-j.j = omega (hjj, known.j.is) in
+              elim hsplit [
+                inl hlt ↦ grind only (hdv3,
+                  (known.loop-j.invariant.4 way2.element-value-3.value hdp_a).0 jj c e hlt hc hca he2 hne)
+              | inr heq ↦ grind only (hdv3, hcur e (grind only (heq, hc, known.element-coins.is, he2)) hne)
+              ] in
+          (grind only (way.dp-is, way2.dp-is, way3.dp-is, known.loop-j.invariant),
+            grind only (known.loop-j.invariant),
+            grind only (known.loop-j.invariant),
+            λ x hx. grind only (way.dp-is, way2.dp-is, way3.dp-is, known.loop-j.invariant, hx),
+            λ d hd. (λ jj c e hjj hc hca he hne. hbound d jj c e hd hjj hc hca he hne,
+              grind only (way.dp-is, way2.dp-is, way3.dp-is, known.loop-j.invariant, hd, hdp_a)),
+            λ x d hx hd. grind only (way.dp-is, way2.dp-is, way3.dp-is, known.loop-j.invariant, hx, hd))
+    ]
+    | inr way2 ↦
+        (grind only (way.dp-is, way2.dp-is, known.loop-j.invariant),
+          grind only (known.loop-j.invariant),
+          grind only (known.loop-j.invariant),
+          λ x hx. grind only (way.dp-is, way2.dp-is, known.loop-j.invariant, hx),
+          λ d hd.
+            let hd2 : get_elem? known.loop-j.dp known.loop-a.a ≡ Some d =
+              grind only (way.dp-is, way2.dp-is, hd) in
+            (λ jj c e hjj hc hca he hne.
+              cand_next known.args.coins.now known.loop-j.dp known.loop-a.a known.loop-j.j d
+                (known.loop-j.invariant.4 d hd2).0
+                (λ c e hc hca he hne. absurd (grind only (hne, he, hc, known.element-coins.is,
+                  way.element-value-2.is, way.deref-prev.ensures.value, way.ranges-prev.prev,
+                  way2.if-prev-lt4294967295.is)))
+                jj c e (grind only (known.j.is, hjj)) hc hca
+                (grind only (way.dp-is, way2.dp-is, he)) hne,
+            grind only (known.loop-j.invariant, hd2)),
+          λ x d hx hd. grind only (way.dp-is, way2.dp-is, known.loop-j.invariant, hx, hd))
+  ]
+  | inr way ↦
+      grind (auto, with_elements, with_lists, elements, lengths, at_set_same, at_set_other,
+        known.loop-j.invariant, known.element-coins.is, known.requires.pos, way.if-c-a.is)
+  ]
+
+pub min_coins-loop-a-preserved {𝓁} : min_coins-loop-a-preserved-goal {𝓁}
+min_coins-loop-a-preserved known =
+  grind (auto, with_elements, with_lists, elements, lengths, at_set_same, at_set_other,
+    known.loop-a.invariant, known.loop-j.invariant, known.loop-j-test.is, known.len.ensures.value,
+    known.requires.pos, known.requires.amt, known.a.is, opt_at_of_candidates)
