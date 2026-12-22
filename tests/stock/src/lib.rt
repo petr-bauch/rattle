@@ -1,0 +1,28 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+#![targets("x86_64-linux")]
+
+/// LeetCode 121: maximum profit from one buy-then-sell transaction.
+///
+/// The result is the largest `prices[j] - prices[i]` over `i < j`, or `0`
+/// when no trade is profitable. One pass tracks the cheapest price seen so
+/// far and the best profit over the processed prefix.
+#[total]
+pub fn max_profit(prices: &[u32]) -> u32
+    ensures { result ≡ specs.max_profit prices.now }
+{
+    let mut minp: u32 = 4294967295;
+    let mut best: u32 = 0;
+    let mut i = 0;
+    while i < prices.len() {
+        let p = prices[i];
+        if p < minp {
+            minp = p;
+        } else if best < p - minp {
+            best = p - minp;
+        }
+        i += 1;
+    }
+    best
+}

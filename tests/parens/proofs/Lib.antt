@@ -1,0 +1,83 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_lists
+from Rattle.parens.crate.needs use
+    is_valid-returns-else-matches_code-goal, is_valid-returns-goal, is_valid-returns-in-None-goal,
+    matches_code-returns-goal
+from Rattle.parens.specs use
+    is_empty_eqb, matches, popd_take, scan, scan_append, scan_false_append, scan_snoc, step, top,
+    top_eq_get_last
+-- the imports above
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌*◌, ◌*ℤ◌, ◌+◌,
+    ◌++◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next, is_nil
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set, take-append-drop,
+    take-length
+from std.List use Perm, append-nil, append_assoc, map, reverse, ◌++◌
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub ruleset default_tactic =
+  (auto, with_elements, with_lists, elements, lengths, scan_append, scan_snoc, scan_false_append,
+    top_eq_get_last, popd_take, take_next, drop_next)
+
+pub matches_code-returns {𝓁} : matches_code-returns-goal {𝓁}
+matches_code-returns known = grind_qf
+
+pub is_valid-returns-else-matches_code {𝓁} : is_valid-returns-else-matches_code-goal {𝓁}
+is_valid-returns-else-matches_code known =
+  let htop : top known.loop-i.stack ≡ Some known.in-Some.field-0 =
+    top_eq_get_last known.loop-i.stack known.in-Some.field-0
+      (grind only (known.pop.ensures.last, known.in-Some.is)) in
+  let hmatch : matches known.in-Some.field-0 known.element-s.value ≡ false =
+    grind only (known.matches_code.ensures.value, known.if-matches_code.is) in
+  let hstep : step known.loop-i.stack known.element-s.value ≡ ([], false) =
+    grind only (htop, hmatch, known.if-b-eq40.is, known.if-b-eq91.is, known.if-b-eq123.is) in
+  let hfail : (scan [] (take known.loop-i.i known.args.s.now ++ [ known.element-s.value ])).1 ≡ false =
+    grind only (scan_snoc [] (take known.loop-i.i known.args.s.now) known.element-s.value,
+      known.loop-i.invariant, hstep) in
+  let hsdecomp : known.args.s.now
+      ≡ take known.loop-i.i known.args.s.now
+        ++ (known.element-s.value ∷ drop (known.loop-i.i + 1) known.args.s.now) =
+    grind only (take-append-drop known.loop-i.i known.args.s.now,
+      drop_next known.args.s.now known.loop-i.i known.element-s.is) in
+  grind only (hsdecomp, append_assoc,
+    scan_false_append [] (take known.loop-i.i known.args.s.now ++ [ known.element-s.value ])
+      (drop (known.loop-i.i + 1) known.args.s.now) hfail)
+
+pub is_valid-returns-in-None {𝓁} : is_valid-returns-in-None-goal {𝓁}
+is_valid-returns-in-None known =
+  let hlen0 : length known.loop-i.stack ≡ 0 =
+    grind only (known.pop.ensures.some, known.in-None.is) in
+  let hstk : known.loop-i.stack ≡ [] = is_nil known.loop-i.stack hlen0 in
+  let hstep : step known.loop-i.stack known.element-s.value ≡ ([], false) =
+    grind only (hstk, known.if-b-eq40.is, known.if-b-eq91.is, known.if-b-eq123.is) in
+  let hfail : (scan [] (take known.loop-i.i known.args.s.now ++ [ known.element-s.value ])).1 ≡ false =
+    grind only (scan_snoc [] (take known.loop-i.i known.args.s.now) known.element-s.value,
+      known.loop-i.invariant, hstep) in
+  let hsdecomp : known.args.s.now
+      ≡ take known.loop-i.i known.args.s.now
+        ++ (known.element-s.value ∷ drop (known.loop-i.i + 1) known.args.s.now) =
+    grind only (take-append-drop known.loop-i.i known.args.s.now,
+      drop_next known.args.s.now known.loop-i.i known.element-s.is) in
+  grind only (hsdecomp, append_assoc,
+    scan_false_append [] (take known.loop-i.i known.args.s.now ++ [ known.element-s.value ])
+      (drop (known.loop-i.i + 1) known.args.s.now) hfail)
+
+pub is_valid-returns {𝓁} : is_valid-returns-goal {𝓁}
+is_valid-returns known =
+  let hlen : known.loop-i.i ≡ length known.args.s.now =
+    omega (known.loop-i.invariant.0, known.loop-i-test.is, known.len.ensures.value) in
+  let htake : take known.loop-i.i known.args.s.now ≡ known.args.s.now =
+    ap (λ n. take n known.args.s.now) hlen ∙ take-length known.args.s.now in
+  grind only (known.loop-i.invariant, htake, known.is_empty.ensures.value, is_empty_eqb known.loop-i.stack)

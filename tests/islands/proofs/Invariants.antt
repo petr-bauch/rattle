@@ -1,0 +1,118 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.islands.crate.given use
+    count_islands-given, expand_cell-given, expand_one-given, flood-given, make_labels-given
+from Rattle.islands.specs use
+    adjb, cells_before, cells_of, connb, count_lab, count_land, filterb, label_of, landb,
+    mem_pair, repb, same_rows
+from RattleGenerated.Prelude use drop, length
+-- the imports above
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌&&◌, ◌%◌, ◌*◌, ◌*ℤ◌, ◌+◌,
+    ◌++◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    same_or_not, swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, get_or-eq_default, lengths, replicate,
+    set, take, take-append-drop, take-length
+from native.List use length-take, length-take_of_le
+from native.Decide use dec_lt
+from std.List use Perm, append-nil, append_assoc, map, reverse, ◌++◌
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+
+abbrev pub make_labels {𝓁} : make_labels-given {𝓁, _}
+make_labels = record {
+  loop-r = λ now. length now.labels ≡ now.r
+    × now.r ≤ length now.args.grid.now
+    × ((i : ℕ) → i < now.r
+        → length (get_or now.labels i []) ≡ length (get_or now.args.grid.now i []))
+    × ((i j v : ℕ) → i < now.r → get_elem? (get_or now.labels i []) j ≡ Some v → v ≡ 0);
+  loop-r-measure = λ now. length now.grid - now.r;
+  loop-c = λ now. length now.row ≡ now.c
+    × now.c ≤ length (get_or now.args.grid.now now.r [])
+    × length now.labels ≡ now.r
+    × now.r < length now.args.grid.now
+    × ((i : ℕ) → i < now.r
+        → length (get_or now.labels i []) ≡ length (get_or now.args.grid.now i []))
+    × ((i j v : ℕ) → i < now.r → get_elem? (get_or now.labels i []) j ≡ Some v → v ≡ 0)
+    × ((j v : ℕ) → get_elem? now.row j ≡ Some v → v ≡ 0);
+  loop-c-measure = λ now. length (get_or now.grid now.r []) - now.c;
+}
+
+abbrev pub expand_one {𝓁} : expand_one-given {𝓁}
+expand_one = record {}
+
+abbrev pub expand_cell {𝓁} : expand_cell-given {𝓁}
+expand_cell = record {}
+
+abbrev pub flood {𝓁} : flood-given {𝓁, _}
+flood = record {
+  loop-done = λ now.
+    same_rows now.labels.old now.args.grid.now
+    × now.done ≤ length now.stack
+    × ((w : ℕ × ℕ) → mem_pair now.stack w ≡ true
+        → w.0 < now.args.rows × w.1 < now.args.width)
+    × ((w : ℕ × ℕ) → mem_pair now.stack w ≡ true
+        → label_of now.labels.old w ≡ now.args.id)
+    × ((p : ℕ × ℕ) → label_of now.labels.old p ≢ 0
+        → (label_of now.labels.old p ≡ now.args.id
+            × label_of now.args.labels.old p ≡ 0)
+          ⊎ label_of now.labels.old p ≡ label_of now.args.labels.old p)
+    × ((p : ℕ × ℕ) → label_of now.args.labels.old p ≢ 0
+        → connb now.args.grid.now (now.args.sr, now.args.sc) p ≡ false)
+    × ((v : ℕ × ℕ) → landb now.args.grid.now v.0 v.1 ≡ true
+        → connb now.args.grid.now (now.args.sr, now.args.sc) v ≡ true
+        → label_of now.labels.old v ≡ now.args.id
+          ⊎ ((w : ℕ × ℕ) × mem_pair (drop now.done now.stack) w ≡ true
+              × connb now.args.grid.now w v ≡ true))
+    × ((p : ℕ × ℕ) → label_of now.labels.old p ≡ now.args.id
+        → mem_pair now.stack p ≡ true)
+    × ((w : ℕ × ℕ) → mem_pair now.stack w ≡ true
+        → connb now.args.grid.now (now.args.sr, now.args.sc) w ≡ true)
+    × label_of now.labels.old (now.args.sr, now.args.sc) ≡ now.args.id
+    × ((p : ℕ × ℕ) → label_of now.labels.old p ≡ 0
+        → label_of now.args.labels.old p ≡ 0)
+    × ((u v : ℕ × ℕ) → mem_pair (take now.done now.stack) u ≡ true
+        → adjb u v ≡ true → landb now.args.grid.now v.0 v.1 ≡ true
+        → label_of now.labels.old v ≡ 0 → label_of now.labels.old v ≡ now.args.id);
+  loop-done-measure = λ now.
+    (length (cells_of now.args.grid) - count_lab now.labels) * 5 + (length now.stack - now.done);
+}
+
+abbrev pub count_islands {𝓁} : count_islands-given {𝓁, _}
+count_islands = record {
+  loop-r = λ now.
+    now.r ≤ length now.args.grid.now
+    × (now.r < length now.args.grid.now
+        → now.c < length (get_or now.args.grid.now now.r []))
+    × now.count ≡ length (filterb (repb now.args.grid.now)
+        (cells_before now.args.grid.now now.r now.c))
+    × ((p : ℕ × ℕ) → mem_pair (cells_before now.args.grid.now now.r now.c) p ≡ true
+        → landb now.args.grid.now p.0 p.1 ≡ true → label_of now.labels p ≢ 0)
+    × same_rows now.labels now.args.grid.now
+    × ((p : ℕ × ℕ) → label_of now.labels p ≤ now.count)
+    × ((p v : ℕ × ℕ) → mem_pair (cells_before now.args.grid.now now.r now.c) p ≡ true
+        → landb now.args.grid.now v.0 v.1 ≡ true → label_of now.labels v ≡ 0
+        → connb now.args.grid.now p v ≡ false)
+    × ((p q : ℕ × ℕ) → mem_pair (cells_before now.args.grid.now now.r now.c) p ≡ true
+        → mem_pair (cells_before now.args.grid.now now.r now.c) q ≡ true
+        → landb now.args.grid.now p.0 p.1 ≡ true → landb now.args.grid.now q.0 q.1 ≡ true
+        → label_of now.labels p ≡ label_of now.labels q → connb now.args.grid.now p q ≡ true)
+    × ((p q : ℕ × ℕ) → mem_pair (cells_before now.args.grid.now now.r now.c) p ≡ true
+        → mem_pair (cells_before now.args.grid.now now.r now.c) q ≡ true
+        → landb now.args.grid.now p.0 p.1 ≡ true → landb now.args.grid.now q.0 q.1 ≡ true
+        → connb now.args.grid.now p q ≡ true → label_of now.labels p ≡ label_of now.labels q)
+    × ((p : ℕ × ℕ) → label_of now.labels p ≢ 0
+        → (s : ℕ × ℕ) × mem_pair (cells_before now.args.grid.now now.r now.c) s ≡ true
+          × label_of now.labels s ≡ label_of now.labels p
+          × connb now.args.grid.now s p ≡ true × repb now.args.grid.now s ≡ true);
+  loop-r-measure = λ now. length (cells_of now.grid) - length (cells_before now.grid now.r now.c);
+}
