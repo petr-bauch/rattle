@@ -1,0 +1,11 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The size of a countdown argument, as a spec function. `size` here is
+-- what size inference picks up: there is deliberately no `countdown-size`
+-- in `proofs/Invariants.antt`.
+
+from Prim.Native.Nat use ℕ
+
+abbrev pub size : ℕ → ℕ
+size n = n

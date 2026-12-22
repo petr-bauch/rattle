@@ -1,0 +1,29 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_lists
+from Rattle.sizeinfer.crate.needs use
+    countdown-countdown-smaller-goal, countdown-overflow_sub-n-goal
+-- the imports above
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌*◌, ◌+◌,
+    ◌++◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub ruleset default_tactic =
+  (auto, with_elements, with_lists, elements, lengths)
+
+pub countdown-overflow_sub-n {𝓁} : countdown-overflow_sub-n-goal {𝓁}
+countdown-overflow_sub-n known = grind only (known.if-n-eq0.is)
+
+pub countdown-countdown-smaller {𝓁} : countdown-countdown-smaller-goal {𝓁}
+countdown-countdown-smaller known _h =
+    grind (known.if-n-eq0.is, known.ranges.n)
+

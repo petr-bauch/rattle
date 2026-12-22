@@ -1,0 +1,11 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.sizeinfermissing.crate.given use spin-given
+
+-- No `spin-size`: inference must not invent one from `specs.size`.
+abbrev pub spin {𝓁} : (g : _) → spin-given {𝓁} g
+spin g = record {}

@@ -1,0 +1,19 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+#![targets("x86_64-linux")]
+
+/// The negative half of the size-inference regression test: a generic
+/// one-argument recursive function in a crate whose `specs/` names a
+/// `size`. Inference must not take that `size` for `spin` (its argument
+/// is generic, not a number), so a trial run must refuse the missing
+/// size with the usual ask-for-a-size text, not a raw type mismatch in
+/// the generated goals. This crate is built with
+/// `proves_on_build = False`; run `bazel run //sizeinfermissing:sizeinfermissing.dev`
+/// to see the refusal.
+#[total]
+pub fn spin<T>(x: T)
+    ensures { ⊤ }
+{
+    spin(x)
+}
