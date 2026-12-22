@@ -36,7 +36,9 @@ abbrev pub size : Tree → ℕ
 size leaf = 0
 size (node left x right) = suc (size left + size right)
 
--- A valid search tree: the inorder traversal is sorted.
+-- A valid search tree: the inorder traversal is sorted. Note
+-- `sortedb` is non-decreasing (`≤`, duplicates allowed), weaker
+-- than LeetCode 98's strict `<`; `src/lib.rt` says the same.
 abbrev pub valid : Tree → Bool
 valid t = sortedb (inorder t)
 

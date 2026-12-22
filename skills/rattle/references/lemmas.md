@@ -159,68 +159,35 @@ The last section of `rattle/library/core/README.md` and of `rattle/library/std/R
 
 ## From the `tests/` batch (fold maxima, sums, sorted lists, orders)
 
-These live in `tests/shared/specs/Lib.antt` (`Rattle.lemmas.specs`) and were
-proved for the rain-water, kth-largest, course-schedule and median crates.
-Import them the same way (`from Rattle.lemmas.specs use …`).
+The Bool order tests and number membership live in
+`tests/shared/specs/Lib.antt` (`Rattle.lemmas.specs`); the rest live with
+the crate that uses them (rain-water maxima and sums in
+`tests/rain/specs/Lib.antt`, insertion sort in `tests/kth/specs/Lib.antt`,
+erasure and before-ness in `tests/course/specs/Lib.antt`). Import them
+from the module that owns them, the same way.
 
 | Lemma | Says |
 |---|---|
-| `mx`, `mx_append_singleton`, `mx_ge`, `mx_ge_start`, `mx_ge_get` | fold-max over a list: appending raises it to `max (mx m xs) p`; an entry is at most the fold from 0 |
-| `sumf`, `sumf_mono` | `sumf f n` sums `f` over the first `n` indices; longer sums are larger |
+| `mx`, `mx_append_singleton`, `mx_ge`, `mx_ge_start`, `mx_ge_get` (rain specs) | fold-max over a list: appending raises it to `max (mx m xs) p`; an entry is at most the fold from 0 |
+| `sumf`, `sumf_mono` (rain specs) | `sumf f n` sums `f` over the first `n` indices; longer sums are larger |
 | `all_ge`, `sortedb` | Bool tests: every entry `≥ a`; non-decreasing order |
 | `all_ge_append`, `all_ge_true_mem`, `all_ge_of_forall`, `all_ge_take` | `all_ge` over appends, takes, and membership |
 | `sortedb_append`, `sortedb_get_le`, `sortedb_take` | appends of sorted lists (with the cross condition), pairwise sortedness, prefixes |
-| `ins`, `isort`, `ins_cons_le`, `ins_cons_gt`, `ins_perm`, `isort_perm`, `ins_sorted`, `isort_sorted`, `ins_comm_sorted`, `isort_append_singleton` | insertion sort as a spec function: a permutation, sorted, and sorting an append inserts at the end |
-| `memberb`, `memberb_append_elim`, `memberb_append_intro_left`, `memberb_append_intro_right`, `memberb_of_get`, `get_of_memberb`, `memberb_singleton` | membership as a Bool test over lists of numbers, and its append/index forms |
-| `nodupb`, `nodupb_append_singleton`, `nodupb_erasev` | duplicate-free Bool test and its two preservation steps |
-| `erasev`, `erasev_of_not_mem`, `erasev_append_singleton`, `memberb_erasev_false`, `memberb_erasev_in`, `memberb_of_memberb_erasev`, `length_erasev_of_mem` | erasing every occurrence of an entry (Kahn's algorithm `remaining`) |
-| `before`, `before_append_singleton`, `before_append`, `before_true_mem`, `before_false_of_not_mem`, `before_false_of_not_mem_u`, `before_self_false`, `before_antisymm` | "`u` stands before `v`" and its append/absent/antisymmetry forms |
-| `first_in`, `first_in_of_mem`, `first_in_some` | the first entry of one list lying in another: present, and before every other common member |
-| `take_suc_last` | `take (suc k) xs ≡ take k xs ++ [x]` from the entry at `k` (the `suc` form of `take_next`) |
-| `bool_cases` | `(b ≡ true) ⊎ (b ≡ false)` |
-| `mem_of_member`, `member_of_mem`, `member_perm` | Bool membership (`member eq`) bridges to propositional `Mem` when `eq` is sound/complete; hence `member` is unchanged by `Perm` |
-| `memberb_of_perm`, `memberb_perm` | `memberb` over numbers transfers across `Perm` (both directions, and as a Bool equality) — via `Perm.mem_iff`, no hand induction |
-| `le_of_get_take` | a bound at every entry of a list bounds every entry of a take of it (via the native `elements` ruleset) |
+| `ins`, `isort`, `ins_cons_le`, `ins_cons_gt`, `ins_perm`, `isort_perm`, `ins_sorted`, `isort_sorted`, `ins_comm_sorted`, `isort_append_singleton` (kth specs) | insertion sort as a spec function: a permutation, sorted, and sorting an append inserts at the end |
+| `memberb`, `memberb_of_get`, `get_of_memberb`, `memberb_singleton` | membership as a Bool test over lists of numbers (`memberb` is `mem_b eqb`), and its index forms; append forms are the core `mem_b_append_inv`/`mem_b_append_left`/`mem_b_append_right` |
+| `nodupb`, `nodupb_append_singleton`, `nodupb_erasev` (course specs) | duplicate-free Bool test and its two preservation steps |
+| `erasev`, `erasev_of_not_mem`, `erasev_append_singleton`, `memberb_erasev_false`, `memberb_erasev_in`, `memberb_erasev_of_memberb`, `length_erasev_of_mem` (course specs) | erasing every occurrence of an entry (Kahn's algorithm `remaining`) |
+| `before`, `before_append_singleton`, `before_append`, `before_true_mem`, `before_false_of_not_mem`, `before_false_of_not_mem_u`, `before_self_false`, `before_antisymm` (course specs) | "`u` stands before `v`" and its append/absent/antisymmetry forms |
+| `first_in`, `first_in_of_mem`, `first_in_some` (course specs) | the first entry of one list lying in another: present, and before every other common member |
+| `Perm.mem_iff` (core `std.List`) | propositional membership transfers across a permutation directly, no hand induction |
 
 Two things worth remembering. First, `grind` instantiates a listed
 `∀` fact at a goal term only once the terms are connected: under a
-`take` it does not look into the taken list, so list
-`get_elem?_take_of_lt`/`get_elem?_take_of_ge` from `native.List`
-(the `elements` ruleset) or apply the fact by hand —
-`le_of_get_take` in `tests/shared` is the pattern that works.
+`take` it does not look into the taken list, so list `at_take` from
+`Rattle.core.specs.Lemmas.Unsafe.Elements` or apply the fact by hand.
 Second, fuelled operations in the crates
 (`editdist`'s `distf`, `median`'s `mergef`) keep their fuel bound explicit
 in every lemma — their snoc and commutation statements are false at fuel 0.
-`std.WellFounded` has `measure` and `WellFounded.fix`, but a spec
-function defined by `fix` still needs its equation lemma proved by
-`Acc` induction (`fix_f` unfolds only on an `Acc.intro`), so fuel
-remains the working pattern.
-
-## Compiler and spec patterns from the improvement plan
-
-Landed via a compiler rebuild (`rattle/bootstrap.sh build/rattle`,
-~45 min) where noted; the record-invariant pattern needs no rebuild.
-
-- **Infer a recursive function's size.** Implemented in
-  `Plan::define_size` (`rattle/compiler/proving/goals/src/sizes.rt`):
-  when `proofs/Invariants.antt` has no `NAME-size`, a one-argument
-  recursive function whose crate's `specs/` names a `size` takes that
-  `size` (over the argument's model) as its size. Existence is tested
-  against `Plan.in_specs` (the `ItemId::root(krate).child("size")`
-  entry `named_in_specs` builds from each crate's spec names); a
-  wrong guess cannot be unsound, since the checker holds the result
-  to `type_of_size`, and functions with any other arity keep the
-  "needs a size" message from `explain_missing` in
-  `rattle/compiler/proving/prover/src/theorem/sizes.rt`.
-- **Named invariant components.** No compiler change is needed:
-  declare the loop invariant as a record in `specs/` and return it
-  from `proofs/Invariants.antt`; components are then projected by
-  name (`known.sum.invariant.total_eq`, not `.1`). Rain's sum loop
-  (`SumInv` in `tests/rain/specs/Lib.antt`) is the worked example —
-  the derivation keeps the invariant whole, and `grind` constructs
-  record goals. The older `×`-chain form keeps working alongside.
-- **Concise refusals.** `ANTT_CONCISE_GOALS=1` (any value except `0`)
-  lowers the showing limits in `grind`'s refusal rendering
-  (`crates/antt-tactics/src/grind/shown.rs` in AnTT): fewer values
-  handed over, terms clipped shorter. Unset keeps the full showing,
-  so existing refusal texts are unchanged.
+`std.WellFounded` has `measure`, `WellFounded.fix` and `fix-eq`, but
+`measure` is over unary `std.Nat` (not native `ℕ`) and `fix-eq` doesn't
+unfold automatically in `grind`, so fuel remains the working pattern.
