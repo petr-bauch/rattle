@@ -19,4 +19,5 @@ pub mod Notation
 pub mod WideNotation
 pub mod Calls
 pub mod Body
+pub mod ConstantTime
 pub mod Proofs

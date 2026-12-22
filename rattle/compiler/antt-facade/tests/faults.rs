@@ -381,3 +381,54 @@ fn a_renamed_file_is_another_text() {
     std::fs::rename(format!("{logic}/Child.antt"), format!("{logic}/Chile.antt")).unwrap();
     assert!(!is_accepted("after"));
 }
+
+#[test]
+fn compute_ignores_withheld_unused_record_field() {
+    const BODY_LOGIC: &str = "from Prim.Native.Nat use ℕ
+pub data Bytes : Type 0 where
+  end : Bytes
+  more : ℕ → Bytes → Bytes
+pub data Found : Type 0 where
+  nothing : Found
+  found : Bytes → Found
+pub record Body : Type 1 where
+  pub code : Found
+  pub Claims : Type 0
+";
+    const SECRET: &str = "from Prim.Native.Nat use ℕ
+pub secret_claim : Type 0
+secret_claim = ℕ
+";
+    const SPEC: &str = "from Logic use Body, end, found, more
+from Secret use secret_claim
+abbrev pub my_body : Body
+my_body = record { code = found (more 42 end); Claims = secret_claim }
+";
+
+    let mut first = Project::default();
+    add_file(&mut first, "Logic", BODY_LOGIC);
+    add_file(&mut first, "Secret", SECRET);
+    add_file(&mut first, "Spec", SPEC);
+    first.export(&path("Logic"));
+    first.export(&path("Secret"));
+    first.export(&path("Spec"));
+    let exported = check(first, "withheld-export");
+    assert!(exported.is_accepted(), "{:?}", exported.error(0));
+    let interface = exported.interface().to_vec();
+
+    let mut second = Project::default();
+    second.add_interface(&interface);
+    let mut bytes_mod = Module::default();
+    bytes_mod.define(
+        "code",
+        global("Logic", "Found"),
+        Term::project(global("Spec", "my_body"), "code"),
+        false,
+        0,
+    );
+    second.add_module(&path("Bytes"), bytes_mod);
+    second.compute(&path("Bytes"), "code");
+    let computed = check(second, "withheld-compute");
+    assert!(computed.is_accepted(), "{:?}", computed.error(0));
+    assert_eq!(computed.computed(0), [42]);
+}

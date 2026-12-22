@@ -1,0 +1,96 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- General bitwise rotation lemmas over arbitrary bit width.
+
+from Prim.Native.Nat use bit_or, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
+from Rattle.core.specs.Numbers.Bits use rotate_left
+from native.Bits use mul-two-pow-bit_or
+from native.Nat use add-mul, add-mul-mod_self_left, add_comm, mod-eq_of_lt, mul_assoc, pow-add
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+
+abbrev pub rotl_spec : (width x k : ℕ) → ℕ
+rotl_spec width x k = (x * 2 ^ k) % 2 ^ width + x / 2 ^ (width - k)
+
+pub rot_shift_lt : (width x k : ℕ) → x < 2 ^ width → 0 < k → k < width
+    → x / 2 ^ (width - k) < 2 ^ k
+rot_shift_lt width x k hx hk1 hk2 =
+    let pow_eq : 2 ^ (width - k) * 2 ^ k ≡ 2 ^ width =
+      sym (pow-add 2 (width - k) k) ∙ ap (λ e. 2 ^ e) {y = width} omega in
+    grind (pow_eq)
+
+pub rot_left_mod : (width x k : ℕ) → x < 2 ^ width → 0 < k → k < width
+    → (x * 2 ^ k) % 2 ^ width ≡ x % 2 ^ (width - k) * 2 ^ k
+rot_left_mod width x k hx hk1 hk2 =
+    let pow_eq : 2 ^ (width - k) * 2 ^ k ≡ 2 ^ width =
+      sym (pow-add 2 (width - k) k) ∙ ap (λ e. 2 ^ e) {y = width} omega in
+    let q = x / 2 ^ (width - k) in
+    let r = x % 2 ^ (width - k) in
+    let div_eq : q * 2 ^ (width - k) + r ≡ x = omega in
+    let scaled : x * 2 ^ k ≡ r * 2 ^ k + q * 2 ^ width =
+      ap (λ z. z * 2 ^ k) (sym div_eq)
+      ∙ add-mul _ _ _
+      ∙ ap (λ z. z + r * 2 ^ k) (mul_assoc _ _ _ ∙ ap (λ w. q * w) pow_eq)
+      ∙ add_comm _ _ in
+    grind (scaled, pow_eq)
+
+pub rot_sum_lt : (width x k : ℕ) → x < 2 ^ width → 0 < k → k < width
+    → x % 2 ^ (width - k) * 2 ^ k + x / 2 ^ (width - k) < 2 ^ width
+rot_sum_lt width x k hx hk1 hk2 =
+    let p = 2 ^ (width - k) in
+    let m = 2 ^ k in
+    let pow_eq : p * m ≡ 2 ^ width =
+      sym (pow-add 2 (width - k) k) ∙ ap (λ e. 2 ^ e) {y = width} omega in
+    let hq : x / p < m = grind (pow_eq) in
+    let hr : x % p < p = omega in
+    grind (pow_eq, hq, hr)
+
+pub rotl_spec_lt : (width x k : ℕ) → x < 2 ^ width → 0 < k → k < width
+    → rotl_spec width x k < 2 ^ width
+rotl_spec_lt width x k hx hk1 hk2 =
+    let lm = rot_left_mod width x k hx hk1 hk2 in
+    let sum_lt = rot_sum_lt width x k hx hk1 hk2 in
+    rw lm sum_lt
+
+pub ror_eq_rotl : (width x k : ℕ) → x < 2 ^ width → 0 < k → k < width
+    → x / 2 ^ (width - k) + x % 2 ^ (width - k) * 2 ^ (width - (width - k))
+      ≡ rotl_spec width x k
+ror_eq_rotl width x k hx hk1 hk2 =
+    let sub_eq : width - (width - k) ≡ k = omega in
+    let mul_eq = rot_left_mod width x k hx hk1 hk2 in
+    rw (sub_eq, mul_eq) omega
+
+pub rotl_eq_or_shifts : (width x k : ℕ) → x < 2 ^ width → 0 < k → k < width
+    → bit_or ((x * 2 ^ k) % 2 ^ width) (x / 2 ^ (width - k)) ≡ rotl_spec width x k
+rotl_eq_or_shifts width x k hx hk1 hk2 =
+    let lm = rot_left_mod width x k hx hk1 hk2 in
+    let sh = rot_shift_lt width x k hx hk1 hk2 in
+    let dis = mul-two-pow-bit_or k (x % 2 ^ (width - k)) (x / 2 ^ (width - k)) sh in
+    ap (λ z. bit_or z (x / 2 ^ (width - k))) lm ∙ dis ∙ ap (λ z. z + x / 2 ^ (width - k)) (sym lm)
+
+pub rotate_left_eq_rotl : (width x k : ℕ) → x < 2 ^ width → 0 < k → k < width
+    → rotate_left width x k ≡ rotl_spec width x k
+rotate_left_eq_rotl width x k hx hk1 hk2 =
+    let pow_eq : 2 ^ (width - k) * 2 ^ k ≡ 2 ^ width =
+      sym (pow-add 2 (width - k) k) ∙ ap (λ e. 2 ^ e) {y = width} omega in
+    let q = x / 2 ^ (width - k) in
+    let r = x % 2 ^ (width - k) in
+    let div_eq : q * 2 ^ (width - k) + r ≡ x = omega in
+    let scaled : x * 2 ^ k ≡ r * 2 ^ k + q * 2 ^ width =
+      ap (λ z. z * 2 ^ k) (sym div_eq)
+      ∙ add-mul _ _ _
+      ∙ ap (λ z. z + r * 2 ^ k) (mul_assoc _ _ _ ∙ ap (λ w. q * w) pow_eq)
+      ∙ add_comm _ _ in
+    let sum_lt : r * 2 ^ k + q < 2 ^ width = rot_sum_lt width x k hx hk1 hk2 in
+    let k_mod : k % width ≡ k = mod-eq_of_lt hk2 in
+    let sub_mod : (width - k) % width ≡ width - k = mod-eq_of_lt omega in
+    let sub_sub : width - (width - k) ≡ k = omega in
+    let lm : (x * 2 ^ k) % 2 ^ width ≡ r * 2 ^ k = rot_left_mod width x k hx hk1 hk2 in
+    let rearr : x * 2 ^ k + q ≡ (r * 2 ^ k + q) + 2 ^ width * q =
+      ap (λ z. z + q) scaled ∙ omega in
+    let body_eq : (x * 2 ^ k + q) % 2 ^ width ≡ (x * 2 ^ k) % 2 ^ width + q =
+      ap (λ z. z % 2 ^ width) rearr
+      ∙ add-mul-mod_self_left (r * 2 ^ k + q) (2 ^ width) q
+      ∙ mod-eq_of_lt sum_lt
+      ∙ ap (λ z. z + q) (sym lm) in
+    rw (k_mod, sub_mod, sub_sub) body_eq

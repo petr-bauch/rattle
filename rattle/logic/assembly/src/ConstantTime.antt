@@ -1,0 +1,162 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Leakage trace semantics, constant-time opcode policy, and exact instruction counting
+-- layered directly over `RattleAssembly.Machine`.
+
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌<◌
+from RattleAssembly.Machine use
+    Instruction, Memory, Rights, after_label, jump, jump_if, label, perform, read, ret, written
+from RattleAssembly.Operations use Condition, Operation, clear_high_halves, scalar, step_of, test, vector
+use RattleAssembly.Scalar as S
+from RattleAssembly.State use Registers, Step, done, load, only_if, store
+use RattleAssembly.Vector as V
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use some
+from std.Path use ◌≡◌
+
+-- ## Leakage traces
+
+pub data LeakageEvent : Type 0 where
+  ev_jump : (target : ℕ) → LeakageEvent
+  ev_branch : (taken : Bool) (target : ℕ) → LeakageEvent
+  ev_op : Operation → LeakageEvent
+  ev_load : (address count : ℕ) → LeakageEvent
+  ev_store : (address count : ℕ) → LeakageEvent
+  ev_ret : LeakageEvent
+
+abbrev pub Trace : Type 0
+Trace = List LeakageEvent
+
+-- ## Constant-time instruction whitelist
+--
+-- Accepts fixed-latency scalar integer ALU, move, conditional move/set, immediate shift,
+-- BMI2 immediate rotate (`rorx`), byte-reverse, and memory store/load instructions, plus
+-- fixed-latency vector load/store, integer add/sub/bitwise, immediate lane shifts, and
+-- immediate lane shuffles.
+-- Excludes integer multiplication (conservatively), register-variable shifts,
+-- `pext`/`pdep` (variable-time on AMD Zen 1/2), bit-counting/scanning, `blsi`/`blsr`,
+-- `bt`/`bts`, `prefetch`, variable vector shifts/permutes, comparisons, and float/wide ops.
+-- Note that `RattleAssembly` already omits integer division (`div`/`idiv`).
+
+abbrev pub is_ct_binary : S.Binary → Bool
+is_ct_binary _ = true
+
+abbrev pub is_ct_unary : S.Unary → Bool
+is_ct_unary _ = true
+
+abbrev pub is_ct_scalar : S.Scalar → Bool
+is_ct_scalar (S.move _ _ _) = true
+is_ct_scalar (S.move_signed _ _ _) = true
+is_ct_scalar (S.move_if _ _ _ _) = true
+is_ct_scalar (S.move_address _ _) = true
+is_ct_scalar (S.put _ _ _) = true
+is_ct_scalar (S.set_if _ _) = true
+is_ct_scalar (S.binary o _ _ _) = is_ct_binary o
+is_ct_scalar (S.test_bits _ _ _) = true
+is_ct_scalar (S.unary o _ _) = is_ct_unary o
+is_ct_scalar (S.shift _ _ _ _) = true
+is_ct_scalar (S.rotate_right _ _ _ _) = true
+is_ct_scalar (S.reverse_bytes _ _) = true
+is_ct_scalar (S.compare_part _ _ _) = true
+is_ct_scalar (S.test_constant _ _ _) = true
+is_ct_scalar (S.put_constant _ _ _) = true
+is_ct_scalar (S.update o _ _ _) = is_ct_binary o
+is_ct_scalar _ = false
+
+abbrev pub is_ct_int_vec : V.OnIntegers → Bool
+is_ct_int_vec V.sum = true
+is_ct_int_vec V.difference = true
+is_ct_int_vec V.both_bits = true
+is_ct_int_vec V.only_second_bits = true
+is_ct_int_vec V.any_bits = true
+is_ct_int_vec V.differing_bits = true
+is_ct_int_vec _ = false
+
+abbrev pub is_ct_vector : V.Vector → Bool
+is_ct_vector (V.copy _ _ _) = true
+is_ct_vector (V.put_all _ _ _) = true
+is_ct_vector (V.integers o _ _ _ _ _) = is_ct_int_vec o
+is_ct_vector (V.shift_lanes _ _ _ _ _ _) = true
+is_ct_vector (V.shuffle _ _ _ _) = true
+is_ct_vector _ = false
+
+abbrev pub is_ct_operation : Operation → Bool
+is_ct_operation (scalar it) = is_ct_scalar it
+is_ct_operation (vector it) = is_ct_vector it
+is_ct_operation clear_high_halves = true
+is_ct_operation _ = false
+
+-- ## Syntactic checks
+
+abbrev pub is_straight_line_instr : Instruction → Bool
+is_straight_line_instr (jump _) = false
+is_straight_line_instr (jump_if _ _) = false
+is_straight_line_instr _ = true
+
+abbrev pub is_straight_line : List Instruction → Bool
+is_straight_line [] = true
+is_straight_line (it ∷ rest) =
+    cond (is_straight_line_instr it) (is_straight_line rest) false
+
+abbrev pub is_ct_instr : Instruction → Bool
+is_ct_instr (perform it) = is_ct_operation it
+is_ct_instr _ = true
+
+abbrev pub all_ct : List Instruction → Bool
+all_ct [] = true
+all_ct (it ∷ rest) = cond (is_ct_instr it) (all_ct rest) false
+
+-- ## Instrumented operational semantics
+
+abbrev pub TakesWithLeakage :
+    Rights → Step → Memory → Registers → Memory → Trace → Type 0
+TakesWithLeakage _ (done s) m s' m' evs = (s' ≡ s) × (m' ≡ m) × (evs ≡ [])
+TakesWithLeakage rights (only_if holds next) m s' m' evs =
+    (holds ≡ true) × TakesWithLeakage rights next m s' m' evs
+TakesWithLeakage rights (load address count next) m s' m' evs =
+    ((k : ℕ) → k < count → rights.Reads (address + k))
+    × (rest_evs : Trace)
+    × (evs ≡ ev_load address count ∷ rest_evs)
+    × TakesWithLeakage rights (next (read address count m)) m s' m' rest_evs
+TakesWithLeakage rights (store address count value next) m s' m' evs =
+    ((k : ℕ) → k < count → rights.Writes (address + k))
+    × (rest_evs : Trace)
+    × (evs ≡ ev_store address count ∷ rest_evs)
+    × TakesWithLeakage rights next (written address count value m) s' m' rest_evs
+
+-- Executes `rest` to a `ret` where `Done` holds, recording every executed branch, jump,
+-- operation, memory access (address + width), and exact executed instruction count.
+-- Labels emit zero bytes and count as zero instructions.
+pub data RunsWithLeakage (code : List Instruction) (rights : Rights)
+    (Done : Registers → Memory → Type 0)
+    : List Instruction → Registers → Memory → Trace → ℕ → Type 0 where
+  wl_returns : {rest : List Instruction} {s : Registers} {m : Memory}
+      → Done s m
+      → RunsWithLeakage code rights Done (ret ∷ rest) s m [ ev_ret ] 1
+  wl_passes : {n : ℕ} {rest : List Instruction} {s : Registers} {m : Memory}
+      {trace : Trace} {steps : ℕ}
+      → RunsWithLeakage code rights Done rest s m trace steps
+      → RunsWithLeakage code rights Done (label n ∷ rest) s m trace steps
+  wl_jumps : {n : ℕ} {rest : List Instruction} {s : Registers} {m : Memory}
+      {trace : Trace} {steps : ℕ}
+      → RunsWithLeakage code rights Done (after_label n code) s m trace steps
+      → RunsWithLeakage code rights Done (jump n ∷ rest) s m (ev_jump n ∷ trace) (suc steps)
+  wl_branches :
+      {c : Condition} {n : ℕ} {rest : List Instruction} {s : Registers} {m : Memory}
+      {trace : Trace} {steps : ℕ}
+      (is_taken : Bool)
+      → test c s.flags ≡ some is_taken
+      → RunsWithLeakage code rights Done (cond is_taken (after_label n code) rest) s m trace steps
+      → RunsWithLeakage code rights Done (jump_if c n ∷ rest) s m
+          (ev_branch is_taken n ∷ trace) (suc steps)
+  wl_performs :
+      {it : Operation} {rest : List Instruction} {s : Registers} {m : Memory}
+      {step_evs trace : Trace} {steps : ℕ}
+      (s' : Registers) (m' : Memory)
+      → is_ct_operation it ≡ true
+      → TakesWithLeakage rights (step_of it s) m s' m' step_evs
+      → RunsWithLeakage code rights Done rest s' m' trace steps
+      → RunsWithLeakage code rights Done (perform it ∷ rest) s m
+          (ev_op it ∷ (step_evs ++ trace)) (suc steps)

@@ -1158,7 +1158,8 @@ pub(super) fn symbols_reached(
                     }
                     todo.push(ty);
                 }
-                Some((body, _)) => todo.extend(body.term()),
+                Some((DefBody::Checked(t), _)) => todo.push(t),
+                Some((DefBody::Assumed | DefBody::Symbol(_) | DefBody::Withheld, _)) => {}
                 None => {}
             },
             _ => {}
