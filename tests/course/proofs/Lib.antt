@@ -13,8 +13,9 @@ from Rattle.course.crate.needs use
     topo_order-edges-preserved-goal, topo_order-pred-preserved-goal,
     topo_order-scan-preserved-goal, topo_order-filter-preserved-goal,
     topo_order-main-preserved-goal, topo_order-main-smaller-goal
-from Rattle.course.specs use edge, erasev, has_predb, has_predb_append_singleton, has_predb_of_edge_mem, has_predb_true_mem, no_topo_of_cycle, memberb_of_length_pos, seq_to, topo_valid, edges_ok, length_seq_to, memberb_of_seq_to, memberb_seq_to, nodupb_seq_to
-from Rattle.lemmas.specs use before, before_append_singleton, bool_cases, erasev_append_singleton, length_erasev_of_mem, memberb, memberb_append_elim, memberb_append_intro_left, memberb_append_intro_right, member_append, memberb_erasev_false, memberb_erasev_in, memberb_of_get, memberb_of_memberb_erasev, memberb_singleton, nodupb, nodupb_append_singleton, nodupb_erasev, get_of_memberb, take_suc_last
+from Rattle.course.specs use before, before_append_singleton, edge, erasev, erasev_append_singleton, has_predb, has_predb_append_singleton, has_predb_of_edge_mem, has_predb_true_mem, length_erasev_of_mem, no_topo_of_cycle, memberb_erasev_false, memberb_erasev_in, memberb_erasev_of_memberb, memberb_of_length_pos, nodupb, nodupb_append_singleton, nodupb_erasev, seq_to, topo_valid, edges_ok, length_seq_to, memberb_of_seq_to, memberb_seq_to, nodupb_seq_to
+from Rattle.lemmas.specs use get_of_memberb, memberb, member_append, memberb_of_get, memberb_singleton
+from Rattle.core.specs.Lemmas.Lists use bool_cases, mem_b_append_inv, mem_b_append_left, mem_b_append_right
 -- the imports above
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
@@ -33,7 +34,7 @@ from native.List use take_of_length-le
 
 pub ruleset default_tactic =
   (auto, with_elements, with_lists, elements, lengths, has_predb_append_singleton,
-   has_predb_of_edge_mem, before_append_singleton, memberb_append_elim,
+   has_predb_of_edge_mem, before_append_singleton, mem_b_append_inv eqb,
    take_next, take-length, append-nil, append_assoc, at_front)
 
 
@@ -46,7 +47,7 @@ topo_order-main-init known =
 pub topo_order-in_bounds-graph {𝓁} : topo_order-in_bounds-graph-goal {𝓁}
 topo_order-in_bounds-graph known =
   known.main.invariant.5 known.element-value-2.value
-    (memberb_append_intro_right known.main.order known.main.remaining _
+    (mem_b_append_right eqb known.main.order known.main.remaining _
       (memberb_of_get known.main.remaining known.pred.u2 _
         (grind only (known.deref-u.ensures.value, known.element-value-2.is))))
 
@@ -65,13 +66,13 @@ topo_order-edges-preserved known =
         (get_or known.args.graph.now known.element-value-2.value [])
       ≡ take known.edges.e (get_or known.args.graph.now known.element-value-2.value [])
         ++ [ known.element-value-3.value ] =
-    take_suc_last known.edges.e _ known.element-value-3.value hw in
+    take_at _ known.edges.e hw in
   elim known.if-deref-v.branch [
     inl way ↦
       let hsing : memberb [ known.element-value-3.value ] known.element-value.value ≡ true =
         grind only (way.if-deref-v.is) in
       grind (way.hit-is, known.e.is, htake, hsing, hw, elements, lengths,
-        memberb_append_intro_right (take known.edges.e (get_or known.args.graph.now known.element-value-2.value [])) [ known.element-value-3.value ] known.element-value.value hsing)
+        mem_b_append_right eqb (take known.edges.e (get_or known.args.graph.now known.element-value-2.value [])) [ known.element-value-3.value ] known.element-value.value hsing)
   | inr way ↦
       let hsing : memberb [ known.element-value-3.value ] known.element-value.value ≡ false =
         grind only (way.if-deref-v.is) in
@@ -99,7 +100,7 @@ topo_order-pred-preserved known =
     grind only (known.deref-u.ensures.value, known.element-value-2.is) in
   let htake_r : take (suc known.pred.u2) known.main.remaining
       ≡ take known.pred.u2 known.main.remaining ++ [ known.element-value-2.value ] =
-    take_suc_last known.pred.u2 _ known.element-value-2.value hu_get in
+    take_at _ known.pred.u2 hu_get in
   let hhp : has_predb known.args.graph.now (take (suc known.pred.u2) known.main.remaining)
         known.element-value.value
       ≡ (has_predb known.args.graph.now (take known.pred.u2 known.main.remaining)
@@ -160,7 +161,7 @@ topo_order-returns-then-not-found-clause-none known =
         has_predb_true_mem known.args.graph.now known.main.remaining v hhp)
       (λ v hv. hpair.1.2 v
         (known.main.invariant.5 v
-          (memberb_append_intro_right known.main.order known.main.remaining v hv)))
+          (mem_b_append_right eqb known.main.order known.main.remaining v hv)))
       hpair.1.1 hpair.1.3
 
 pub topo_order-filter-preserved {𝓁} : topo_order-filter-preserved-goal {𝓁}
@@ -170,7 +171,7 @@ topo_order-filter-preserved known =
     grind only (known.deref-w.ensures.value, known.element-value.is) in
   let htake : take (suc known.filter.t) known.main.remaining
       ≡ take known.filter.t known.main.remaining ++ [ known.element-value.value ] =
-    take_suc_last known.filter.t _ known.element-value.value hw in
+    take_at _ known.filter.t hw in
   let herase : erasev (take (suc known.filter.t) known.main.remaining) known.scan.src
       ≡ cond (eqb known.element-value.value known.scan.src)
           (erasev (take known.filter.t known.main.remaining) known.scan.src)
@@ -242,7 +243,7 @@ topo_order-main-preserved known =
      let hstep : memberb known.filter.next x
          ≡ memberb (erasev known.main.remaining known.scan.src) x =
        ap (λ l. memberb l x) hnext in
-     elim (memberb_append_elim known.main.order [ known.scan.src ] x
+     elim (mem_b_append_inv eqb known.main.order [ known.scan.src ] x
        (grind only (horder, hx))) [
        inl hin ↦
          let hf : memberb (erasev known.main.remaining known.scan.src) x ≡ false =
@@ -257,46 +258,46 @@ topo_order-main-preserved known =
          memberb_erasev_false known.main.remaining known.scan.src)
      ],
    λ x hx.
-     elim (memberb_append_elim known.main.order known.main.remaining x
+     elim (mem_b_append_inv eqb known.main.order known.main.remaining x
        (known.main.invariant.4 x hx)) [
        inl hin ↦
          grind only (horder, hnext,
-           memberb_append_intro_left (known.main.order ++ [ known.scan.src ])
+           mem_b_append_left eqb (known.main.order ++ [ known.scan.src ])
              (erasev known.main.remaining known.scan.src) x
-             (memberb_append_intro_left known.main.order [ known.scan.src ] x hin))
+             (mem_b_append_left eqb known.main.order [ known.scan.src ] x hin))
      | inr hin ↦
          elim (bool_cases (eqb x known.scan.src)) [
            inl he ↦
              let hxsrc : memberb [ known.scan.src ] x ≡ true = grind only (he) in
              grind only (horder, hnext,
-               memberb_append_intro_left (known.main.order ++ [ known.scan.src ])
+               mem_b_append_left eqb (known.main.order ++ [ known.scan.src ])
                  (erasev known.main.remaining known.scan.src) x
-                 (memberb_append_intro_right known.main.order [ known.scan.src ] x hxsrc))
+                 (mem_b_append_right eqb known.main.order [ known.scan.src ] x hxsrc))
          | inr he ↦
              let hne : x ≢ known.scan.src = grind only (he) in
              grind only (horder, hnext,
-               memberb_append_intro_right (known.main.order ++ [ known.scan.src ])
+               mem_b_append_right eqb (known.main.order ++ [ known.scan.src ])
                  (erasev known.main.remaining known.scan.src) x
-                 (memberb_of_memberb_erasev known.main.remaining known.scan.src x hin hne))
+                 (memberb_erasev_of_memberb known.main.remaining known.scan.src x hin hne))
          ]
      ],
    λ x hx.
-     elim (memberb_append_elim (known.main.order ++ [ known.scan.src ])
+     elim (mem_b_append_inv eqb (known.main.order ++ [ known.scan.src ])
        (erasev known.main.remaining known.scan.src) x (grind only (horder, hnext, hx))) [
        inl hin ↦
-         elim (memberb_append_elim known.main.order [ known.scan.src ] x hin) [
+         elim (mem_b_append_inv eqb known.main.order [ known.scan.src ] x hin) [
            inl hio ↦ known.main.invariant.5 x
-             (memberb_append_intro_left known.main.order known.main.remaining x hio)
+             (mem_b_append_left eqb known.main.order known.main.remaining x hio)
          | inr his ↦ known.main.invariant.5 x
-             (memberb_append_intro_right known.main.order known.main.remaining x
+             (mem_b_append_right eqb known.main.order known.main.remaining x
                (grind only (hsrc_mem, memberb_singleton known.scan.src x his)))
          ]
      | inr hin ↦ known.main.invariant.5 x
-         (memberb_append_intro_right known.main.order known.main.remaining x
+         (mem_b_append_right eqb known.main.order known.main.remaining x
            (memberb_erasev_in known.main.remaining known.scan.src x hin).0)
      ],
    λ u v hedge hv.
-     elim (memberb_append_elim known.main.order [ known.scan.src ] v
+     elim (mem_b_append_inv eqb known.main.order [ known.scan.src ] v
        (grind only (horder, hv))) [
        inl hin ↦
          grind only (horder, before_append_singleton known.main.order known.scan.src u v,
@@ -306,7 +307,7 @@ topo_order-main-preserved known =
            grind only (memberb_singleton known.scan.src v hin) in
          let hult : u < length known.args.graph.now =
            (known.requires.edges u hedge.1 v hedge.0 hedge.2 hedge.3).0 in
-         elim (memberb_append_elim known.main.order known.main.remaining u
+         elim (mem_b_append_inv eqb known.main.order known.main.remaining u
            (known.main.invariant.4 u hult)) [
            inl huo ↦
              grind only (horder, before_append_singleton known.main.order known.scan.src u v,

@@ -1,8 +1,8 @@
 -- Copyright 2026 Anthropic PBC
 -- SPDX-License-Identifier: Apache-2.0
 
--- LeetCode 121 specification: the best one-transaction profit over a
--- price list, as a fold that carries the running minimum.
+-- LeetCode 98/230 specification: inorder traversal, sortedness, and
+-- the kth smallest element.
 
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
@@ -17,7 +17,7 @@ from native.List use
 from std.List use Perm, append-nil, append_assoc, map, reverse
 use std.List.Perm
 from std.Path use ap, subst, sym, ◌∙◌
-pub from Rattle.lemmas.specs use all_ge, sortedb
+pub from Rattle.lemmas.specs use all_ge, all_ge_append, sortedb
 
 -- LeetCode 98 + 230 specification: binary trees, their inorder
 -- traversal, and validity as sortedness of that traversal.
@@ -57,11 +57,6 @@ lastb (_ ∷ y ∷ ys) = lastb (y ∷ ys)
 
 -- Appending an entry to a sorted list: the list stays sorted
 -- exactly when its last entry is at most the new entry.
-pub all_ge_append : (a : ℕ) (xs ys : List ℕ)
-  → all_ge a (xs ++ ys) ≡ (all_ge a xs && all_ge a ys)
-all_ge_append a [] ys = grind (append-nil)
-all_ge_append a (x ∷ xs) ys = grind (all_ge_append a xs ys)
-
 pub all_ge_cons_append_singleton : (a z : ℕ) (zs : List ℕ) (x : ℕ)
   → all_ge a ((z ∷ zs) ++ [ x ]) ≡ (all_ge a (z ∷ zs) && leb a x)
 all_ge_cons_append_singleton a z zs x = grind (all_ge_append a zs [ x ])

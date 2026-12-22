@@ -6,8 +6,7 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 
 from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_lists
 from Rattle.kth.crate.needs use kth_largest-returns-goal, kth_largest-in_bounds-value-3-goal, kth_largest-build-preserved-goal
-from Rattle.kth.specs use ins, isort, kth_largest, kth_largest_of_get
-from Rattle.lemmas.specs use ins_cons_gt, ins_cons_le, isort_append_singleton, isort_perm
+from Rattle.kth.specs use ins, ins_cons_gt, ins_cons_le, isort, isort_append_singleton, isort_perm, kth_largest, kth_largest_of_get
 -- the imports above
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use

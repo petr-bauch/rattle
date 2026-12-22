@@ -1,18 +1,22 @@
 -- Copyright 2026 Anthropic PBC
 -- SPDX-License-Identifier: Apache-2.0
 
--- Shared specification lemmas, proved once and used by every example.
--- Pointwise facts about lists, counting, membership, and preservation
--- under a single `set`. Algorithm-specific facts (sortedness, graph
--- reachability, hash placement) stay with their own example.
+-- Shared specification lemmas, proved once and used by more than one
+-- example: pointwise facts about lists (indexing, counting, preservation
+-- under a single `set`), Bool membership of numbers (through the core
+-- `mem_b`), and the Bool order tests `all_ge`/`sortedb` on lists of
+-- numbers. Single-example facts stay with their own crate's specs:
+-- rain-water maxima and sums in `rain`, insertion sort in `kth`, and
+-- erasure/before-ness for topological order in `course`.
 
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
     inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌&&◌, ◌%◌, ◌*◌, ◌*ℤ◌, ◌+◌,
     ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Lists use bool_cases, mem_b
 from Rattle.core.specs.Lemmas.Unsafe.Elements use
-    at_back, at_bound, at_end, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    at_back, at_bound, at_end, at_front, at_set, at_set_other, at_set_same, drop_next, has_some,
     same_or_not, swap_permutes, take_next
 from native.List use
     elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
@@ -64,10 +68,9 @@ count_true_set (y ∷ ys) (suc i) h =
   grind (count_true_set ys i h)
 
 mod _ {A : Type 0} where
-  -- Whether `eq` finds `x` among a list's elements.
+  -- Whether `eq` finds `x` among a list's elements: the core `mem_b`.
   abbrev pub member : (eq : A → A → Bool) → List A → A → Bool
-  member eq [] x = false
-  member eq (y ∷ ys) x = cond (eq y x) true (member eq ys x)
+  member eq = mem_b eq
 
   -- The number of elements, summed over a list of lists.
   abbrev pub total : List (List A) → ℕ
@@ -121,39 +124,6 @@ mod _ {A : Type 0} where
     | inr ne ↦ hall j x (rw (← at_set_other xs i j v ne) hj)
     ]
 
--- The maximum of a list of numbers, folded from a starting value `m`
--- (0 for the maximum of the list itself).
-abbrev pub mx : ℕ → List ℕ → ℕ
-mx m [] = m
-mx m (x ∷ xs) = mx (max m x) xs
-
--- Appending one entry raises the folded maximum to the larger of the
--- old maximum and the new entry.
-pub mx_append_singleton : (m : ℕ) (xs : List ℕ) (p : ℕ)
-  → mx m (xs ++ [ p ]) ≡ max (mx m xs) p
-mx_append_singleton m [] p = grind
-mx_append_singleton m (x ∷ xs) p = mx_append_singleton (max m x) xs p
-
--- Folding from a larger start ends at least as large.
-pub mx_ge_start : (m : ℕ) (xs : List ℕ) → m ≤ mx m xs
-mx_ge_start m [] = omega
-mx_ge_start m (x ∷ xs) = omega only (mx_ge_start (max m x) xs)
-
--- The fold from `m` is the maximum of `m` and the fold from 0.
-pub mx_ge : (m : ℕ) (xs : List ℕ) → mx m xs ≡ max m (mx 0 xs)
-mx_ge m [] = grind
-mx_ge m (x ∷ xs) = grind (mx_ge (max m x) xs, mx_ge x xs)
-
--- Every entry is at most the fold from 0 over the whole list.
-pub mx_ge_get : (xs : List ℕ) (i x : ℕ)
-  → get_elem? xs i ≡ Some x → x ≤ mx 0 xs
-mx_ge_get [] i x h = absurd (grind (elements, h))
-mx_ge_get (y ∷ ys) zero x h = grind (mx_ge_start x ys, elements, h)
-mx_ge_get (y ∷ ys) (suc i) x h =
-  let ih : x ≤ mx 0 ys = mx_ge_get ys i x h in
-  let step : mx 0 (y ∷ ys) ≡ max (max 0 y) (mx 0 ys) = mx_ge (max 0 y) ys in
-  grind only (step, ih)
-
 -- Every entry of a list is at least `x`, as a Bool test.
 abbrev pub all_ge : ℕ → List ℕ → Bool
 all_ge _ [] = true
@@ -164,514 +134,6 @@ all_ge x (y ∷ ys) = cond (leb x y) (all_ge x ys) false
 abbrev pub sortedb : List ℕ → Bool
 sortedb [] = true
 sortedb (x ∷ xs) = all_ge x xs && sortedb xs
-
--- Insert `x` into a list, before the first entry that is not less
--- than `x`.
-abbrev pub ins : ℕ → List ℕ → List ℕ
-ins x [] = [ x ]
-ins x (y ∷ ys) = cond (leb x y) (x ∷ y ∷ ys) (y ∷ ins x ys)
-
--- Insertion at a head that is at least `x` puts `x` first.
-pub ins_cons_le : (x y : ℕ) (ys : List ℕ)
-  → x ≤ y → ins x (y ∷ ys) ≡ x ∷ y ∷ ys
-ins_cons_le x y ys h = grind only (h)
-
--- Insertion past a head that is less than `x` keeps the head.
-pub ins_cons_gt : (x y : ℕ) (ys : List ℕ)
-  → y < x → ins x (y ∷ ys) ≡ y ∷ ins x ys
-ins_cons_gt x y ys h = grind only (h)
-
--- If `x ≤ z` and every entry is at least `z`, every entry is at
--- least `x`.
-pub all_ge_of_le : (x z : ℕ) (ys : List ℕ)
-  → x ≤ z → all_ge z ys ≡ true → all_ge x ys ≡ true
-all_ge_of_le x z [] _ _ = refl
-all_ge_of_le x z (y ∷ ys) h hz =
-  let hy : all_ge z ys ≡ true = grind only (hz) in
-  grind only (h, hz, all_ge_of_le x z ys h hy)
-
--- Inserting an entry that is at least `y` into a list whose entries
--- are all at least `y` keeps every entry at least `y`.
-pub all_ge_ins : (x y : ℕ) (ys : List ℕ)
-  → y ≤ x → all_ge y ys ≡ true → all_ge y (ins x ys) ≡ true
-all_ge_ins x y [] h _ = grind only (h)
-all_ge_ins x y (z ∷ zs) h hz =
-  let hzs : all_ge y zs ≡ true = grind only (hz) in
-  let ih : all_ge y (ins x zs) ≡ true = all_ge_ins x y zs h hzs in
-  let hsplit : (x ≤ z) ⊎ (z < x) = omega in
-  elim hsplit [
-    inl hle ↦ grind only (ins_cons_le x z zs hle, hz, ih)
-  | inr hlt ↦ grind only (ins_cons_gt x z zs hlt, hz, ih)
-  ]
-
--- Inserting into a sorted list keeps it sorted.
-pub ins_sorted : (x : ℕ) (ys : List ℕ)
-  → sortedb ys ≡ true → sortedb (ins x ys) ≡ true
-ins_sorted x [] _ = refl
-ins_sorted x (y ∷ ys) h =
-  let hge : all_ge y ys ≡ true = grind only (h) in
-  let htail : sortedb ys ≡ true = grind only (h) in
-  let ih : sortedb (ins x ys) ≡ true = ins_sorted x ys htail in
-  let hsplit : (x ≤ y) ⊎ (y < x) = omega in
-  elim hsplit [
-    inl hle ↦ grind only (ins_cons_le x y ys hle, h, all_ge_of_le x y ys hle hge)
-  | inr hlt ↦ grind only (ins_cons_gt x y ys hlt, ih, all_ge_ins x y ys (omega only (hlt)) hge)
-  ]
-
--- Inserting permutes the list with the entry at its head.
-pub ins_perm : (x : ℕ) (ys : List ℕ) → Perm (ins x ys) (x ∷ ys)
-ins_perm x [] = Perm.refl [ x ]
-ins_perm x (y ∷ ys) =
-  let hsplit : (x ≤ y) ⊎ (y < x) = omega in
-  elim hsplit [
-    inl hle ↦ grind (ins_cons_le x y ys hle, Perm.refl (x ∷ y ∷ ys))
-  | inr hlt ↦
-      let t : Perm (y ∷ ins x ys) (x ∷ y ∷ ys) =
-        Perm.trans (Perm.cons y (ins_perm x ys)) (Perm.swap x y ys) in
-      subst⁻¹ (λ l. Perm l (x ∷ y ∷ ys)) (ins_cons_gt x y ys hlt) t
-  ]
-
--- Insertion sort: insert each head into the sorted tail.
-abbrev pub isort : List ℕ → List ℕ
-isort [] = []
-isort (x ∷ xs) = ins x (isort xs)
-
--- Insertion sort sorts.
-pub isort_sorted : (xs : List ℕ) → sortedb (isort xs) ≡ true
-isort_sorted [] = refl
-isort_sorted (x ∷ xs) = ins_sorted x (isort xs) (isort_sorted xs)
-
--- Insertion sort permutes.
-pub isort_perm : (xs : List ℕ) → Perm (isort xs) xs
-isort_perm [] = Perm.refl []
-isort_perm (x ∷ xs) =
-  Perm.trans (ins_perm x (isort xs)) (Perm.cons x (isort_perm xs))
-
--- Inserting two entries into a sorted list, in either order, agrees.
-pub ins_comm_sorted : (x y : ℕ) (l : List ℕ)
-  → sortedb l ≡ true → ins x (ins y l) ≡ ins y (ins x l)
-ins_comm_sorted x y [] _ = grind
-ins_comm_sorted x y (z ∷ zs) h =
-  let htail : sortedb zs ≡ true = grind only (h) in
-  let ih : ins x (ins y zs) ≡ ins y (ins x zs) = ins_comm_sorted x y zs htail in
-  grind (ih, h)
-
--- Sorting an append of one entry inserts it into the sorted prefix.
-pub isort_append_singleton : (xs : List ℕ) (x : ℕ)
-  → isort (xs ++ [ x ]) ≡ ins x (isort xs)
-isort_append_singleton [] x = refl
-isort_append_singleton (y ∷ ys) x =
-  grind (isort_append_singleton ys x, ins_comm_sorted x y (isort ys) (isort_sorted ys))
-
--- The sum of `f` over the first `n` indices.
-abbrev pub sumf : (ℕ → ℕ) → ℕ → ℕ
-sumf _ zero = 0
-sumf f (suc n) = sumf f n + f n
-
--- A longer sum is at least a shorter one.
-pub sumf_mono : (f : ℕ → ℕ) (a b : ℕ) → a ≤ b → sumf f a ≤ sumf f b
-sumf_mono f a zero h = let e : a ≡ 0 = omega only (h) in grind (e)
-sumf_mono f a (suc b) h =
-  let hsplit : (a ≤ b) ⊎ (a ≡ suc b) = omega only (h) in
-  elim hsplit [
-    inl hlt ↦ let ih : sumf f a ≤ sumf f b = sumf_mono f a b hlt in omega only (ih)
-  | inr heq ↦ grind (heq)
-  ]
-
--- Taking one more than index `k` appends the entry at `k` to the
--- shorter take (this is `take_next` at `suc k`).
-pub take_suc_last : (k : ℕ) (xs : List ℕ) (x : ℕ)
-  → get_elem? xs k ≡ Some x → take (suc k) xs ≡ take k xs ++ [ x ]
-take_suc_last k xs x h = grind only (take_next xs k h)
-
--- Membership in a list of numbers, as a Bool test.
-abbrev pub memberb : List ℕ → ℕ → Bool
-memberb xs x = member eqb xs x
-
--- A Bool is true or false.
-pub bool_cases : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
-bool_cases true = inl refl
-bool_cases false = inr refl
-
--- Membership in an append is membership in a part.
-pub memberb_append_elim : (xs ys : List ℕ) (x : ℕ)
-  → memberb (xs ++ ys) x ≡ true → memberb xs x ≡ true ⊎ memberb ys x ≡ true
-memberb_append_elim xs ys x h =
-  elim (bool_cases (memberb xs x)) [
-    inl hx ↦ inl hx
-  | inr hx ↦ inr (grind only (member_append eqb xs ys x, hx, h))
-  ]
-
--- Membership in an append from membership in a part.
-pub memberb_append_intro_left : (xs ys : List ℕ) (x : ℕ)
-  → memberb xs x ≡ true → memberb (xs ++ ys) x ≡ true
-memberb_append_intro_left xs ys x h = grind only (member_append eqb xs ys x, h)
-
-pub memberb_append_intro_right : (xs ys : List ℕ) (x : ℕ)
-  → memberb ys x ≡ true → memberb (xs ++ ys) x ≡ true
-memberb_append_intro_right xs ys x h = grind only (member_append eqb xs ys x, h)
-
--- An entry at a known index is a member.
-pub memberb_of_get : (xs : List ℕ) (i x : ℕ)
-  → get_elem? xs i ≡ Some x → memberb xs x ≡ true
-memberb_of_get xs i x h = member_of_get eqb xs x i x h grind
-
--- A member stands at a known index.
-pub get_of_memberb : (xs : List ℕ) (x : ℕ)
-  → memberb xs x ≡ true → (i : ℕ) × get_elem? xs i ≡ Some x
-get_of_memberb [] x h = absurd (grind (elements, member_false eqb [] x (λ i y hi. absurd (grind (elements, hi))), h))
-get_of_memberb (y ∷ ys) x h =
-  elim (bool_cases (eqb y x)) [
-    inl hy ↦ (zero, grind only (elements, hy, h))
-  | inr hy ↦
-    let ih : (i : ℕ) × get_elem? ys i ≡ Some x =
-      get_of_memberb ys x (grind only (hy, h)) in
-    (suc ih.0, grind only (elements, ih.1))
-  ]
-
--- Membership in a singleton pins the entry.
-pub memberb_singleton : (y x : ℕ) → memberb [ y ] x ≡ true → y ≡ x
-memberb_singleton y x h = grind only (h)
-
-mod _ {A : Type 0} where
-  -- A member, by the Bool test, is a member as a proposition, when
-  -- the test is sound.
-  pub mem_of_member : (eq : A → A → Bool) → ((y x : A) → eq y x ≡ true → y ≡ x)
-    → (xs : List A) → (x : A) → member eq xs x ≡ true → Mem x xs
-  mem_of_member eq hs [] x h = absurd (grind (h))
-  mem_of_member eq hs (y ∷ ys) x h =
-    elim (bool_cases (eq y x)) [
-      inl hy ↦ subst⁻¹ (λ z. Mem z (y ∷ ys)) (sym (hs y x hy)) mem-cons_self
-    | inr hy ↦ mem-cons_of_mem y (mem_of_member eq hs ys x (grind only (hy, h)))
-    ]
-
-  -- A propositional member is a member by the Bool test, when the
-  -- test is complete.
-  pub member_of_mem : (eq : A → A → Bool) → ((y x : A) → y ≡ x → eq y x ≡ true)
-    → (xs : List A) → (x : A) → Mem x xs → member eq xs x ≡ true
-  member_of_mem eq hc [] x m = absurd (not-mem-nil m)
-  member_of_mem eq hc (y ∷ ys) x m =
-    Or.elim (Bool-set _ _) (eq-or-mem_of_mem-cons m)
-      (λ e. grind only (hc y x (sym e)))
-      (λ mt. grind only (member_of_mem eq hc ys x mt))
-
-  -- Membership by the Bool test is unchanged by permuting the list.
-  pub member_perm : (eq : A → A → Bool)
-    → ((y x : A) → eq y x ≡ true → y ≡ x) → ((y x : A) → y ≡ x → eq y x ≡ true)
-    → (xs ys : List A) → Perm xs ys → (x : A)
-    → member eq xs x ≡ true → member eq ys x ≡ true
-  member_perm eq hs hc xs ys p x h =
-    member_of_mem eq hc ys x ((Perm.mem_iff p).0 (mem_of_member eq hs xs x h))
-
--- Membership of a number is unchanged by permuting the list.
-pub memberb_of_perm : (xs ys : List ℕ) (x : ℕ)
-  → Perm xs ys → memberb xs x ≡ true → memberb ys x ≡ true
-memberb_of_perm xs ys x p h =
-  member_perm eqb (λ y x hy. grind only (hy)) (λ y x hy. grind only (hy)) xs ys p x h
-
--- Membership of a number, as an equality of Bool tests, is unchanged
--- by permuting the list.
-pub memberb_perm : (xs ys : List ℕ) (x : ℕ)
-  → Perm xs ys → memberb xs x ≡ memberb ys x
-memberb_perm xs ys x p =
-  elim (bool_cases (memberb xs x)) [
-    inl hx ↦ grind only (hx, memberb_of_perm xs ys x p hx)
-  | inr hx ↦
-    elim (bool_cases (memberb ys x)) [
-      inl hy ↦ absurd (grind only (hx, hy, memberb_of_perm ys xs x (Perm.symm p) hy))
-    | inr hy ↦ grind only (hx, hy)
-    ]
-  ]
-
--- No entry repeats, as a Bool test.
-abbrev pub nodupb : List ℕ → Bool
-nodupb [] = true
-nodupb (x ∷ xs) = cond (memberb xs x) false (nodupb xs)
-
--- Appending a fresh entry to a duplicate-free list keeps it so.
-pub nodupb_append_singleton : (xs : List ℕ) (x : ℕ)
-  → memberb xs x ≡ false → nodupb xs ≡ true → nodupb (xs ++ [ x ]) ≡ true
-nodupb_append_singleton [] x _ _ = grind
-nodupb_append_singleton (y ∷ ys) x hx h =
-  let hmem : memberb ys y ≡ false = grind only (h) in
-  let htail : nodupb ys ≡ true = grind only (h) in
-  let hfx : memberb ys x ≡ false = grind only (hx) in
-  let hfy : eqb y x ≡ false = grind only (hx) in
-  let ih : nodupb (ys ++ [ x ]) ≡ true = nodupb_append_singleton ys x hfx htail in
-  let hsing : memberb [ x ] y ≡ false = grind only (hfy) in
-  let hm : memberb (ys ++ [ x ]) y ≡ false =
-    grind only (member_append eqb ys [ x ] y, hmem, hsing) in
-  grind only (hm, ih)
-
--- Erase every occurrence of `x`.
-abbrev pub erasev : List ℕ → ℕ → List ℕ
-erasev [] _ = []
-erasev (y ∷ ys) x = cond (eqb y x) (erasev ys x) (y ∷ erasev ys x)
-
--- Erasing something absent changes nothing.
-pub erasev_of_not_mem : (xs : List ℕ) (x : ℕ)
-  → memberb xs x ≡ false → erasev xs x ≡ xs
-erasev_of_not_mem [] x _ = refl
-erasev_of_not_mem (y ∷ ys) x h =
-  let hy : eqb y x ≡ false = grind only (h) in
-  let hys : memberb ys x ≡ false = grind only (h) in
-  grind only (hy, erasev_of_not_mem ys x hys)
-
--- The erased entry is absent afterwards.
-pub memberb_erasev_false : (xs : List ℕ) (x : ℕ)
-  → memberb (erasev xs x) x ≡ false
-memberb_erasev_false [] x = refl
-memberb_erasev_false (y ∷ ys) x =
-  elim (bool_cases (eqb y x)) [
-    inl hy ↦ grind only (hy, memberb_erasev_false ys x)
-  | inr hy ↦ grind only (hy, memberb_erasev_false ys x)
-  ]
-
--- A member of the erased list was a member, and is not the erased entry.
-pub memberb_erasev_in : (xs : List ℕ) (x v : ℕ)
-  → memberb (erasev xs x) v ≡ true → memberb xs v ≡ true × v ≢ x
-memberb_erasev_in [] x v h = absurd (grind (member_false eqb [] v (λ i y hi. absurd (grind (elements, hi))), h))
-memberb_erasev_in (y ∷ ys) x v h =
-  elim (bool_cases (eqb y x)) [
-    inl hy ↦
-      let ih : memberb ys v ≡ true × v ≢ x =
-        memberb_erasev_in ys x v (grind only (hy, h)) in
-      (grind only (hy, ih.0, ih.1), ih.1)
-  | inr hy ↦
-      elim (bool_cases (eqb y v)) [
-        inl hv ↦ (grind only (elements, hv), grind only (hv, hy))
-      | inr hv ↦
-        let ih : memberb ys v ≡ true × v ≢ x =
-          memberb_erasev_in ys x v (grind only (hy, hv, h)) in
-        (grind only (hy, ih.0, ih.1), ih.1)
-      ]
-  ]
-
--- A member other than the erased entry survives erasure.
-pub memberb_of_memberb_erasev : (xs : List ℕ) (x v : ℕ)
-  → memberb xs v ≡ true → v ≢ x → memberb (erasev xs x) v ≡ true
-memberb_of_memberb_erasev [] x v h _ = absurd (grind (elements, get_of_memberb [] v h))
-memberb_of_memberb_erasev (y ∷ ys) x v h hv =
-  elim (bool_cases (eqb y x)) [
-    inl hy ↦
-      grind only (hy, memberb_of_memberb_erasev ys x v (grind only (hy, hv, h)) hv)
-  | inr hy ↦
-      elim (bool_cases (eqb y v)) [
-        inl hv2 ↦ grind only (hy, hv2)
-      | inr hv2 ↦ grind only (hy, hv2, memberb_of_memberb_erasev ys x v (grind only (hy, hv2, h)) hv)
-      ]
-  ]
-
--- Erasing from a duplicate-free list that contains the entry drops
--- exactly one entry.
-pub length_erasev_of_mem : (xs : List ℕ) (x : ℕ)
-  → nodupb xs ≡ true → memberb xs x ≡ true
-  → suc (length (erasev xs x)) ≡ length xs
-length_erasev_of_mem [] x _ h = absurd (grind (member_false eqb [] x (λ i y hi. absurd (grind (elements, hi))), h))
-length_erasev_of_mem (y ∷ ys) x hn h =
-  let hmem : memberb ys y ≡ false = grind only (hn) in
-  let htail : nodupb ys ≡ true = grind only (hn) in
-  elim (bool_cases (eqb y x)) [
-    inl hy ↦
-      grind only (hy, erasev_of_not_mem ys x (grind only (hmem, hy)), lengths)
-  | inr hy ↦
-      grind only (hy, lengths,
-        length_erasev_of_mem ys x htail (grind only (hy, h)))
-  ]
-
--- Erasing keeps a duplicate-free list duplicate-free.
-pub nodupb_erasev : (xs : List ℕ) (x : ℕ)
-  → nodupb xs ≡ true → nodupb (erasev xs x) ≡ true
-nodupb_erasev [] x _ = refl
-nodupb_erasev (y ∷ ys) x hn =
-  let hmem : memberb ys y ≡ false = grind only (hn) in
-  let htail : nodupb ys ≡ true = grind only (hn) in
-  elim (bool_cases (eqb y x)) [
-    inl hy ↦ grind only (hy, nodupb_erasev ys x htail)
-  | inr hy ↦
-      elim (bool_cases (memberb (erasev ys x) y)) [
-        inl hm ↦ absurd (grind only (hmem, (memberb_erasev_in ys x y hm).0))
-      | inr hm ↦ grind only (hy, hm, nodupb_erasev ys x htail)
-      ]
-  ]
-
--- Erasing an append: the new entry survives exactly when it is not
--- the erased entry.
-pub erasev_append_singleton : (xs : List ℕ) (x w : ℕ)
-  → erasev (xs ++ [ w ]) x ≡ cond (eqb w x) (erasev xs x) (erasev xs x ++ [ w ])
-erasev_append_singleton [] x w = grind
-erasev_append_singleton (y ∷ ys) x w =
-  let ih : erasev (ys ++ [ w ]) x
-      ≡ cond (eqb w x) (erasev ys x) (erasev ys x ++ [ w ]) =
-    erasev_append_singleton ys x w in
-  elim (bool_cases (eqb y x)) [
-    inl hy ↦ grind only (hy, ih)
-  | inr hy ↦ elim (bool_cases (eqb w x)) [
-      inl hw ↦ grind only (hy, hw, ih)
-    | inr hw ↦ grind only (hy, hw, ih)
-    ]
-  ]
-
--- `u` stands before `v` in the list.
-abbrev pub before : List ℕ → ℕ → ℕ → Bool
-before [] _ _ = false
-before (z ∷ zs) u v = cond (eqb z u) (memberb zs v) (before zs u v)
-
--- Before-ness in `o` when `v` is absent.
-pub before_false_of_not_mem : (o : List ℕ) (u v : ℕ)
-  → memberb o v ≡ false → before o u v ≡ false
-before_false_of_not_mem [] u v _ = refl
-before_false_of_not_mem (z ∷ zs) u v h =
-  let hzs : memberb zs v ≡ false = grind only (h) in
-  elim (bool_cases (eqb z u)) [
-    inl hz ↦ grind only (hz, hzs)
-  | inr hz ↦ grind only (hz, before_false_of_not_mem zs u v hzs)
-  ]
-
--- Before-ness in `o` when `u` is absent.
-pub before_false_of_not_mem_u : (o : List ℕ) (u v : ℕ)
-  → memberb o u ≡ false → before o u v ≡ false
-before_false_of_not_mem_u [] u v _ = refl
-before_false_of_not_mem_u (z ∷ zs) u v h =
-  let hzs : memberb zs u ≡ false = grind only (h) in
-  let hz : eqb z u ≡ false = grind only (h) in
-  grind only (hz, before_false_of_not_mem_u zs u v hzs)
-
--- Nothing stands before itself in a duplicate-free list.
-pub before_self_false : (o : List ℕ) (v : ℕ)
-  → nodupb o ≡ true → before o v v ≡ false
-before_self_false [] v _ = refl
-before_self_false (z ∷ zs) v h =
-  let hmem : memberb zs z ≡ false = grind only (h) in
-  let htail : nodupb zs ≡ true = grind only (h) in
-  elim (bool_cases (eqb z v)) [
-    inl hz ↦ grind only (hz, hmem)
-  | inr hz ↦ grind only (hz, before_self_false zs v htail)
-  ]
-
--- Appending one entry: before-ness new in the append has `u` in the
--- old list and `v` the appended entry.
-pub before_append_singleton : (o : List ℕ) (x u v : ℕ)
-  → before (o ++ [ x ]) u v ≡ (before o u v || (memberb o u && eqb v x))
-before_append_singleton [] x u v = grind
-before_append_singleton (z ∷ zs) x u v =
-  let ih : before (zs ++ [ x ]) u v ≡ (before zs u v || (memberb zs u && eqb v x)) =
-    before_append_singleton zs x u v in
-  elim (bool_cases (eqb z u)) [
-    inl hz ↦
-      let hm : memberb (z ∷ zs) u ≡ true = grind only (hz) in
-      let hsing : memberb [ x ] v ≡ eqb v x = grind in
-      grind only (hz, hm, ih, member_append eqb zs [ x ] v, hsing)
-  | inr hz ↦
-      let hm : memberb (z ∷ zs) u ≡ memberb zs u = grind only (hz) in
-      grind only (hz, hm, ih)
-  ]
-
--- Standing before an entry implies that entry is present.
-pub before_true_mem : (o : List ℕ) (u v : ℕ)
-  → before o u v ≡ true → memberb o v ≡ true
-before_true_mem [] u v h = absurd (grind only (h))
-before_true_mem (z ∷ zs) u v h =
-  elim (bool_cases (eqb z u)) [
-    inl hz ↦ grind only (hz, h)
-  | inr hz ↦ grind only (hz, memberb_append_intro_right [ z ] zs v (before_true_mem zs u v (grind only (hz, h))))
-  ]
-
--- Before-ness in an append: both in the first part, both in the
--- second, or split across the boundary.
-pub before_append : (o ys : List ℕ) (u v : ℕ)
-  → before (o ++ ys) u v
-    ≡ (before o u v || (before ys u v || (memberb o u && memberb ys v)))
-before_append o [] u v = grind only (append-nil o)
-before_append o (y ∷ ys) u v =
-  let e : o ++ (y ∷ ys) ≡ (o ++ [ y ]) ++ ys = sym (append_assoc o [ y ] ys) in
-  let ih : before ((o ++ [ y ]) ++ ys) u v
-      ≡ (before (o ++ [ y ]) u v
-        || (before ys u v || (memberb (o ++ [ y ]) u && memberb ys v))) =
-    before_append (o ++ [ y ]) ys u v in
-  let hs : before (o ++ [ y ]) u v ≡ (before o u v || (memberb o u && eqb v y)) =
-    before_append_singleton o y u v in
-  let hm : memberb (o ++ [ y ]) u ≡ (memberb o u || eqb y u) =
-    grind only (member_append eqb o [ y ] u) in
-  let hb : before (y ∷ ys) u v ≡ cond (eqb y u) (memberb ys v) (before ys u v) = refl in
-  let hm2 : memberb (y ∷ ys) v ≡ cond (eqb y v) true (memberb ys v) = refl in
-  elim (bool_cases (eqb y u)) [
-    inl hy ↦ grind only (e, ih, hs, hm, hy, hb, hm2, before_true_mem ys u v)
-  | inr hy ↦ grind only (e, ih, hs, hm, hy, hb, hm2)
-  ]
-
--- Two entries cannot stand before each other in a duplicate-free list.
-pub before_antisymm : (o : List ℕ) (u v : ℕ)
-  → nodupb o ≡ true → before o u v ≡ true → before o v u ≡ true → u ≡ v
-before_antisymm [] u v _ h1 _ = absurd (grind only (h1))
-before_antisymm (z ∷ zs) u v hn h1 h2 =
-  let hmem : memberb zs z ≡ false = grind only (hn) in
-  let htail : nodupb zs ≡ true = grind only (hn) in
-  elim (bool_cases (eqb z u)) [
-    inl hzu ↦
-      elim (bool_cases (eqb z v)) [
-        inl hzv ↦ grind only (hzu, hzv)
-      | inr hzv ↦
-        let h1s : memberb zs v ≡ true = grind only (hzu, h1) in
-        let h2s : before zs v u ≡ true = grind only (hzv, h2) in
-        absurd (grind only (h2s, before_false_of_not_mem zs v u (grind only (hmem, hzu))))
-      ]
-  | inr hzu ↦
-      elim (bool_cases (eqb z v)) [
-        inl hzv ↦
-          let h1s : before zs u v ≡ true = grind only (hzu, hzv, h1) in
-          absurd (grind only (h1s, before_false_of_not_mem zs u v (grind only (hmem, hzv))))
-      | inr hzv ↦
-          before_antisymm zs u v htail (grind only (hzu, h1)) (grind only (hzv, h2))
-      ]
-  ]
-
--- The first entry of `o` that lies in `s`, if any.
-abbrev pub first_in : List ℕ → List ℕ → Option ℕ
-first_in [] _ = None
-first_in (z ∷ zs) s = cond (memberb s z) (Some z) (first_in zs s)
-
--- A common member gives a first entry.
-pub first_in_of_mem : (o s : List ℕ) (v : ℕ)
-  → memberb o v ≡ true → memberb s v ≡ true
-  → (w : ℕ) × first_in o s ≡ Some w
-first_in_of_mem [] s v h _ = absurd (grind (member_false eqb [] v (λ i y hi. absurd (grind (elements, hi))), h))
-first_in_of_mem (z ∷ zs) s v h hv =
-  elim (bool_cases (memberb s z)) [
-    inl hz ↦ (z, grind only (hz))
-  | inr hz ↦
-      let ih : (w : ℕ) × first_in zs s ≡ Some w =
-        first_in_of_mem zs s v (grind only (hz, hv, h)) hv in
-      (ih.0, grind only (hz, ih.1))
-  ]
-
--- What the first entry is: in both lists, and before every other
--- common member.
-pub first_in_some : (o s : List ℕ) (v : ℕ)
-  → first_in o s ≡ Some v
-  → memberb s v ≡ true × memberb o v ≡ true
-    × ((u : ℕ) → memberb s u ≡ true → memberb o u ≡ true → u ≢ v
-        → before o v u ≡ true)
-first_in_some [] s v h = absurd (grind only (h))
-first_in_some (z ∷ zs) s v h =
-  elim (bool_cases (memberb s z)) [
-    inl hz ↦
-      let hv : v ≡ z = grind only (hz, h) in
-      (grind only (hz, hv),
-       grind only (hv),
-       λ u hu huo hu_ne. grind only (hv, hu_ne, huo))
-  | inr hz ↦
-      let ih : memberb s v ≡ true × memberb zs v ≡ true
-          × ((u : ℕ) → memberb s u ≡ true → memberb zs u ≡ true → u ≢ v
-              → before zs v u ≡ true) = first_in_some zs s v (grind only (hz, h)) in
-      (ih.0,
-       grind only (hz, ih.1),
-       λ u hu huo hu_ne.
-         elim (bool_cases (eqb z v)) [
-           inl hzv ↦ grind only (hzv, huo, hu_ne)
-         | inr hzv ↦ grind only (hzv, ih.2 u hu (grind only (hz, hu, hu_ne, huo)) hu_ne)
-         ])
-  ]
 
 -- Every entry of `xs ++ ys` is at least `a` exactly when both parts do.
 pub all_ge_append : (a : ℕ) (xs ys : List ℕ)
@@ -747,9 +209,30 @@ sortedb_take (suc n) (x ∷ xs) h =
   grind only (h, all_ge_take n x xs (grind only (h)),
     sortedb_take n xs (grind only (h)))
 
--- A bound at every entry of a list bounds every entry of a take of it:
--- `grind` instantiates the bound once the take lemmas are in sight.
-pub le_of_get_take : (xs : List ℕ) (x n i y : ℕ)
-  → ((j : ℕ) (z : ℕ) → get_elem? xs j ≡ Some z → z ≤ x)
-  → get_elem? (take n xs) i ≡ Some y → y ≤ x
-le_of_get_take xs x n i y h hi = grind (h, elements)
+
+-- Membership in a list of numbers, as a Bool test.
+abbrev pub memberb : List ℕ → ℕ → Bool
+memberb xs x = member eqb xs x
+
+-- An entry at a known index is a member.
+pub memberb_of_get : (xs : List ℕ) (i x : ℕ)
+  → get_elem? xs i ≡ Some x → memberb xs x ≡ true
+memberb_of_get xs i x h = member_of_get eqb xs x i x h grind
+
+-- A member stands at a known index.
+pub get_of_memberb : (xs : List ℕ) (x : ℕ)
+  → memberb xs x ≡ true → (i : ℕ) × get_elem? xs i ≡ Some x
+get_of_memberb [] x h = absurd (grind (elements, member_false eqb [] x (λ i y hi. absurd (grind (elements, hi))), h))
+get_of_memberb (y ∷ ys) x h =
+  elim (bool_cases (eqb y x)) [
+    inl hy ↦ (zero, grind only (elements, hy, h))
+  | inr hy ↦
+    let ih : (i : ℕ) × get_elem? ys i ≡ Some x =
+      get_of_memberb ys x (grind only (hy, h)) in
+    (suc ih.0, grind only (elements, ih.1))
+  ]
+
+-- Membership in a singleton pins the entry.
+pub memberb_singleton : (y x : ℕ) → memberb [ y ] x ≡ true → y ≡ x
+memberb_singleton y x h = grind only (h)
+

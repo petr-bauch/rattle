@@ -1,8 +1,8 @@
 -- Copyright 2026 Anthropic PBC
 -- SPDX-License-Identifier: Apache-2.0
 
--- LeetCode 121 specification: the best one-transaction profit over a
--- price list, as a fold that carries the running minimum.
+-- LeetCode 210 specification: a topological order of the courses,
+-- or none when the prerequisites contain a cycle.
 
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
@@ -19,13 +19,9 @@ use std.List.Perm
 from std.Path use ap, subst, sym, ◌∙◌
 from native.List use get_or-eq_default
 pub from Rattle.lemmas.specs use
-    before, before_antisymm, before_append_singleton, before_false_of_not_mem,
-    before_false_of_not_mem_u, before_self_false, before_true_mem, bool_cases,
-    erasev, first_in, first_in_of_mem, first_in_some, get_of_memberb,
-    length_erasev_of_mem, memberb, memberb_append_elim, memberb_append_intro_left,
-    memberb_append_intro_right, memberb_erasev_false, memberb_erasev_in,
-    member_false, memberb_of_get, memberb_of_memberb_erasev, memberb_singleton, nodupb,
-    nodupb_append_singleton, nodupb_erasev
+    get_of_memberb, memberb, member_append, member_false, memberb_of_get,
+    memberb_singleton
+from Rattle.core.specs.Lemmas.Lists use bool_cases, mem_b_append_right
 
 -- LeetCode 210 specification: a topological order of the courses,
 -- or none when the prerequisites contain a cycle (stated as: no
@@ -169,3 +165,295 @@ pub memberb_of_length_pos : (xs : List ℕ) → 0 < length xs
   → (v : ℕ) × memberb xs v ≡ true
 memberb_of_length_pos [] h = absurd (grind only (h))
 memberb_of_length_pos (x ∷ xs) _ = (x, grind)
+
+-- Erasure and before-ness: topological-order facts.
+-- No entry repeats, as a Bool test.
+abbrev pub nodupb : List ℕ → Bool
+nodupb [] = true
+nodupb (x ∷ xs) = cond (memberb xs x) false (nodupb xs)
+
+-- Appending a fresh entry to a duplicate-free list keeps it so.
+pub nodupb_append_singleton : (xs : List ℕ) (x : ℕ)
+  → memberb xs x ≡ false → nodupb xs ≡ true → nodupb (xs ++ [ x ]) ≡ true
+nodupb_append_singleton [] x _ _ = grind
+nodupb_append_singleton (y ∷ ys) x hx h =
+  let hmem : memberb ys y ≡ false = grind only (h) in
+  let htail : nodupb ys ≡ true = grind only (h) in
+  let hfx : memberb ys x ≡ false = grind only (hx) in
+  let hfy : eqb y x ≡ false = grind only (hx) in
+  let ih : nodupb (ys ++ [ x ]) ≡ true = nodupb_append_singleton ys x hfx htail in
+  let hsing : memberb [ x ] y ≡ false = grind only (hfy) in
+  let hm : memberb (ys ++ [ x ]) y ≡ false =
+    grind only (member_append eqb ys [ x ] y, hmem, hsing) in
+  grind only (hm, ih)
+
+-- Erase every occurrence of `x`.
+abbrev pub erasev : List ℕ → ℕ → List ℕ
+erasev [] _ = []
+erasev (y ∷ ys) x = cond (eqb y x) (erasev ys x) (y ∷ erasev ys x)
+
+-- Erasing something absent changes nothing.
+pub erasev_of_not_mem : (xs : List ℕ) (x : ℕ)
+  → memberb xs x ≡ false → erasev xs x ≡ xs
+erasev_of_not_mem [] x _ = refl
+erasev_of_not_mem (y ∷ ys) x h =
+  let hy : eqb y x ≡ false = grind only (h) in
+  let hys : memberb ys x ≡ false = grind only (h) in
+  grind only (hy, erasev_of_not_mem ys x hys)
+
+-- The erased entry is absent afterwards.
+pub memberb_erasev_false : (xs : List ℕ) (x : ℕ)
+  → memberb (erasev xs x) x ≡ false
+memberb_erasev_false [] x = refl
+memberb_erasev_false (y ∷ ys) x =
+  elim (bool_cases (eqb y x)) [
+    inl hy ↦ grind only (hy, memberb_erasev_false ys x)
+  | inr hy ↦ grind only (hy, memberb_erasev_false ys x)
+  ]
+
+-- A member of the erased list was a member, and is not the erased entry.
+pub memberb_erasev_in : (xs : List ℕ) (x v : ℕ)
+  → memberb (erasev xs x) v ≡ true → memberb xs v ≡ true × v ≢ x
+memberb_erasev_in [] x v h = absurd (grind (member_false eqb [] v (λ i y hi. absurd (grind (elements, hi))), h))
+memberb_erasev_in (y ∷ ys) x v h =
+  elim (bool_cases (eqb y x)) [
+    inl hy ↦
+      let ih : memberb ys v ≡ true × v ≢ x =
+        memberb_erasev_in ys x v (grind only (hy, h)) in
+      (grind only (hy, ih.0, ih.1), ih.1)
+  | inr hy ↦
+      elim (bool_cases (eqb y v)) [
+        inl hv ↦ (grind only (elements, hv), grind only (hv, hy))
+      | inr hv ↦
+        let ih : memberb ys v ≡ true × v ≢ x =
+          memberb_erasev_in ys x v (grind only (hy, hv, h)) in
+        (grind only (hy, ih.0, ih.1), ih.1)
+      ]
+  ]
+
+-- A member other than the erased entry survives erasure.
+pub memberb_erasev_of_memberb : (xs : List ℕ) (x v : ℕ)
+  → memberb xs v ≡ true → v ≢ x → memberb (erasev xs x) v ≡ true
+memberb_erasev_of_memberb [] x v h _ = absurd (grind (elements, get_of_memberb [] v h))
+memberb_erasev_of_memberb (y ∷ ys) x v h hv =
+  elim (bool_cases (eqb y x)) [
+    inl hy ↦
+      grind only (hy, memberb_erasev_of_memberb ys x v (grind only (hy, hv, h)) hv)
+  | inr hy ↦
+      elim (bool_cases (eqb y v)) [
+        inl hv2 ↦ grind only (hy, hv2)
+      | inr hv2 ↦ grind only (hy, hv2, memberb_erasev_of_memberb ys x v (grind only (hy, hv2, h)) hv)
+      ]
+  ]
+
+-- Erasing from a duplicate-free list that contains the entry drops
+-- exactly one entry.
+pub length_erasev_of_mem : (xs : List ℕ) (x : ℕ)
+  → nodupb xs ≡ true → memberb xs x ≡ true
+  → suc (length (erasev xs x)) ≡ length xs
+length_erasev_of_mem [] x _ h = absurd (grind (member_false eqb [] x (λ i y hi. absurd (grind (elements, hi))), h))
+length_erasev_of_mem (y ∷ ys) x hn h =
+  let hmem : memberb ys y ≡ false = grind only (hn) in
+  let htail : nodupb ys ≡ true = grind only (hn) in
+  elim (bool_cases (eqb y x)) [
+    inl hy ↦
+      grind only (hy, erasev_of_not_mem ys x (grind only (hmem, hy)), lengths)
+  | inr hy ↦
+      grind only (hy, lengths,
+        length_erasev_of_mem ys x htail (grind only (hy, h)))
+  ]
+
+-- Erasing keeps a duplicate-free list duplicate-free.
+pub nodupb_erasev : (xs : List ℕ) (x : ℕ)
+  → nodupb xs ≡ true → nodupb (erasev xs x) ≡ true
+nodupb_erasev [] x _ = refl
+nodupb_erasev (y ∷ ys) x hn =
+  let hmem : memberb ys y ≡ false = grind only (hn) in
+  let htail : nodupb ys ≡ true = grind only (hn) in
+  elim (bool_cases (eqb y x)) [
+    inl hy ↦ grind only (hy, nodupb_erasev ys x htail)
+  | inr hy ↦
+      elim (bool_cases (memberb (erasev ys x) y)) [
+        inl hm ↦ absurd (grind only (hmem, (memberb_erasev_in ys x y hm).0))
+      | inr hm ↦ grind only (hy, hm, nodupb_erasev ys x htail)
+      ]
+  ]
+
+-- Erasing an append: the new entry survives exactly when it is not
+-- the erased entry.
+pub erasev_append_singleton : (xs : List ℕ) (x w : ℕ)
+  → erasev (xs ++ [ w ]) x ≡ cond (eqb w x) (erasev xs x) (erasev xs x ++ [ w ])
+erasev_append_singleton [] x w = grind
+erasev_append_singleton (y ∷ ys) x w =
+  let ih : erasev (ys ++ [ w ]) x
+      ≡ cond (eqb w x) (erasev ys x) (erasev ys x ++ [ w ]) =
+    erasev_append_singleton ys x w in
+  elim (bool_cases (eqb y x)) [
+    inl hy ↦ grind only (hy, ih)
+  | inr hy ↦ elim (bool_cases (eqb w x)) [
+      inl hw ↦ grind only (hy, hw, ih)
+    | inr hw ↦ grind only (hy, hw, ih)
+    ]
+  ]
+
+-- `u` stands before `v` in the list.
+abbrev pub before : List ℕ → ℕ → ℕ → Bool
+before [] _ _ = false
+before (z ∷ zs) u v = cond (eqb z u) (memberb zs v) (before zs u v)
+
+-- Before-ness in `o` when `v` is absent.
+pub before_false_of_not_mem : (o : List ℕ) (u v : ℕ)
+  → memberb o v ≡ false → before o u v ≡ false
+before_false_of_not_mem [] u v _ = refl
+before_false_of_not_mem (z ∷ zs) u v h =
+  let hzs : memberb zs v ≡ false = grind only (h) in
+  elim (bool_cases (eqb z u)) [
+    inl hz ↦ grind only (hz, hzs)
+  | inr hz ↦ grind only (hz, before_false_of_not_mem zs u v hzs)
+  ]
+
+-- Before-ness in `o` when `u` is absent.
+pub before_false_of_not_mem_u : (o : List ℕ) (u v : ℕ)
+  → memberb o u ≡ false → before o u v ≡ false
+before_false_of_not_mem_u [] u v _ = refl
+before_false_of_not_mem_u (z ∷ zs) u v h =
+  let hzs : memberb zs u ≡ false = grind only (h) in
+  let hz : eqb z u ≡ false = grind only (h) in
+  grind only (hz, before_false_of_not_mem_u zs u v hzs)
+
+-- Nothing stands before itself in a duplicate-free list.
+pub before_self_false : (o : List ℕ) (v : ℕ)
+  → nodupb o ≡ true → before o v v ≡ false
+before_self_false [] v _ = refl
+before_self_false (z ∷ zs) v h =
+  let hmem : memberb zs z ≡ false = grind only (h) in
+  let htail : nodupb zs ≡ true = grind only (h) in
+  elim (bool_cases (eqb z v)) [
+    inl hz ↦ grind only (hz, hmem)
+  | inr hz ↦ grind only (hz, before_self_false zs v htail)
+  ]
+
+-- Appending one entry: before-ness new in the append has `u` in the
+-- old list and `v` the appended entry.
+pub before_append_singleton : (o : List ℕ) (x u v : ℕ)
+  → before (o ++ [ x ]) u v ≡ (before o u v || (memberb o u && eqb v x))
+before_append_singleton [] x u v = grind
+before_append_singleton (z ∷ zs) x u v =
+  let ih : before (zs ++ [ x ]) u v ≡ (before zs u v || (memberb zs u && eqb v x)) =
+    before_append_singleton zs x u v in
+  elim (bool_cases (eqb z u)) [
+    inl hz ↦
+      let hm : memberb (z ∷ zs) u ≡ true = grind only (hz) in
+      let hsing : memberb [ x ] v ≡ eqb v x = grind in
+      grind only (hz, hm, ih, member_append eqb zs [ x ] v, hsing)
+  | inr hz ↦
+      let hm : memberb (z ∷ zs) u ≡ memberb zs u = grind only (hz) in
+      grind only (hz, hm, ih)
+  ]
+
+-- Standing before an entry implies that entry is present.
+pub before_true_mem : (o : List ℕ) (u v : ℕ)
+  → before o u v ≡ true → memberb o v ≡ true
+before_true_mem [] u v h = absurd (grind only (h))
+before_true_mem (z ∷ zs) u v h =
+  elim (bool_cases (eqb z u)) [
+    inl hz ↦ grind only (hz, h)
+  | inr hz ↦ grind only (hz, mem_b_append_right eqb [ z ] zs v (before_true_mem zs u v (grind only (hz, h))))
+  ]
+
+-- Before-ness in an append: both in the first part, both in the
+-- second, or split across the boundary.
+pub before_append : (o ys : List ℕ) (u v : ℕ)
+  → before (o ++ ys) u v
+    ≡ (before o u v || (before ys u v || (memberb o u && memberb ys v)))
+before_append o [] u v = grind only (append-nil o)
+before_append o (y ∷ ys) u v =
+  let e : o ++ (y ∷ ys) ≡ (o ++ [ y ]) ++ ys = sym (append_assoc o [ y ] ys) in
+  let ih : before ((o ++ [ y ]) ++ ys) u v
+      ≡ (before (o ++ [ y ]) u v
+        || (before ys u v || (memberb (o ++ [ y ]) u && memberb ys v))) =
+    before_append (o ++ [ y ]) ys u v in
+  let hs : before (o ++ [ y ]) u v ≡ (before o u v || (memberb o u && eqb v y)) =
+    before_append_singleton o y u v in
+  let hm : memberb (o ++ [ y ]) u ≡ (memberb o u || eqb y u) =
+    grind only (member_append eqb o [ y ] u) in
+  let hb : before (y ∷ ys) u v ≡ cond (eqb y u) (memberb ys v) (before ys u v) = refl in
+  let hm2 : memberb (y ∷ ys) v ≡ cond (eqb y v) true (memberb ys v) = refl in
+  elim (bool_cases (eqb y u)) [
+    inl hy ↦ grind only (e, ih, hs, hm, hy, hb, hm2, before_true_mem ys u v)
+  | inr hy ↦ grind only (e, ih, hs, hm, hy, hb, hm2)
+  ]
+
+-- Two entries cannot stand before each other in a duplicate-free list.
+pub before_antisymm : (o : List ℕ) (u v : ℕ)
+  → nodupb o ≡ true → before o u v ≡ true → before o v u ≡ true → u ≡ v
+before_antisymm [] u v _ h1 _ = absurd (grind only (h1))
+before_antisymm (z ∷ zs) u v hn h1 h2 =
+  let hmem : memberb zs z ≡ false = grind only (hn) in
+  let htail : nodupb zs ≡ true = grind only (hn) in
+  elim (bool_cases (eqb z u)) [
+    inl hzu ↦
+      elim (bool_cases (eqb z v)) [
+        inl hzv ↦ grind only (hzu, hzv)
+      | inr hzv ↦
+        let h1s : memberb zs v ≡ true = grind only (hzu, h1) in
+        let h2s : before zs v u ≡ true = grind only (hzv, h2) in
+        absurd (grind only (h2s, before_false_of_not_mem zs v u (grind only (hmem, hzu))))
+      ]
+  | inr hzu ↦
+      elim (bool_cases (eqb z v)) [
+        inl hzv ↦
+          let h1s : before zs u v ≡ true = grind only (hzu, hzv, h1) in
+          absurd (grind only (h1s, before_false_of_not_mem zs u v (grind only (hmem, hzv))))
+      | inr hzv ↦
+          before_antisymm zs u v htail (grind only (hzu, h1)) (grind only (hzv, h2))
+      ]
+  ]
+
+-- The first entry of `o` that lies in `s`, if any.
+abbrev pub first_in : List ℕ → List ℕ → Option ℕ
+first_in [] _ = None
+first_in (z ∷ zs) s = cond (memberb s z) (Some z) (first_in zs s)
+
+-- A common member gives a first entry.
+pub first_in_of_mem : (o s : List ℕ) (v : ℕ)
+  → memberb o v ≡ true → memberb s v ≡ true
+  → (w : ℕ) × first_in o s ≡ Some w
+first_in_of_mem [] s v h _ = absurd (grind (member_false eqb [] v (λ i y hi. absurd (grind (elements, hi))), h))
+first_in_of_mem (z ∷ zs) s v h hv =
+  elim (bool_cases (memberb s z)) [
+    inl hz ↦ (z, grind only (hz))
+  | inr hz ↦
+      let ih : (w : ℕ) × first_in zs s ≡ Some w =
+        first_in_of_mem zs s v (grind only (hz, hv, h)) hv in
+      (ih.0, grind only (hz, ih.1))
+  ]
+
+-- What the first entry is: in both lists, and before every other
+-- common member.
+pub first_in_some : (o s : List ℕ) (v : ℕ)
+  → first_in o s ≡ Some v
+  → memberb s v ≡ true × memberb o v ≡ true
+    × ((u : ℕ) → memberb s u ≡ true → memberb o u ≡ true → u ≢ v
+        → before o v u ≡ true)
+first_in_some [] s v h = absurd (grind only (h))
+first_in_some (z ∷ zs) s v h =
+  elim (bool_cases (memberb s z)) [
+    inl hz ↦
+      let hv : v ≡ z = grind only (hz, h) in
+      (grind only (hz, hv),
+       grind only (hv),
+       λ u hu huo hu_ne. grind only (hv, hu_ne, huo))
+  | inr hz ↦
+      let ih : memberb s v ≡ true × memberb zs v ≡ true
+          × ((u : ℕ) → memberb s u ≡ true → memberb zs u ≡ true → u ≢ v
+              → before zs v u ≡ true) = first_in_some zs s v (grind only (hz, h)) in
+      (ih.0,
+       grind only (hz, ih.1),
+       λ u hu huo hu_ne.
+         elim (bool_cases (eqb z v)) [
+           inl hzv ↦ grind only (hzv, huo, hu_ne)
+         | inr hzv ↦ grind only (hzv, ih.2 u hu (grind only (hz, hu, hu_ne, huo)) hu_ne)
+         ])
+  ]
+

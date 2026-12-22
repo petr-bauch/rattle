@@ -1,8 +1,8 @@
 -- Copyright 2026 Anthropic PBC
 -- SPDX-License-Identifier: Apache-2.0
 
--- LeetCode 121 specification: the best one-transaction profit over a
--- price list, as a fold that carries the running minimum.
+-- LeetCode 4 specification: twice the median of two sorted arrays,
+-- through their merge.
 
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
@@ -20,9 +20,8 @@ from std.Path use ap, subst, sym, ◌∙◌, subst⁻¹
 from native.List use Perm-length-eq
 
 pub from Rattle.lemmas.specs use
-    all_ge, all_ge_append, all_ge_of_forall, all_ge_true_mem, bool_cases,
-    memberb, memberb_append_intro_left, memberb_append_intro_right,
-    sortedb, sortedb_append, sortedb_get_le, sortedb_take
+    all_ge, all_ge_append, all_ge_of_forall, all_ge_true_mem, memberb, sortedb,
+    sortedb_append, sortedb_get_le, sortedb_take
 
 -- LeetCode 4 specification: twice the median of two sorted arrays,
 -- computed by merging them. The result type is `u64` in code so that

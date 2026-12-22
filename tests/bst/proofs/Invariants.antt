@@ -25,9 +25,6 @@ use std.List.Perm
 from std.Path use ap, subst, sym, ◌∙◌
 
 -- The tree size, for termination of recursion and dropping.
-abbrev pub bst-size : Tree → ℕ
-bst-size t = size t
-
 abbrev pub Tree-impl-Drop-drop-size : Tree → ℕ
 Tree-impl-Drop-drop-size = size
 

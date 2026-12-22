@@ -1,8 +1,8 @@
 -- Copyright 2026 Anthropic PBC
 -- SPDX-License-Identifier: Apache-2.0
 
--- LeetCode 121 specification: the best one-transaction profit over a
--- price list, as a fold that carries the running minimum.
+-- LeetCode 72 specification: edit distance between two words, as the
+-- dynamic-programming table.
 
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use

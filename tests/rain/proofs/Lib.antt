@@ -6,8 +6,7 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 
 from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_lists
 from Rattle.rain.crate.needs use trap_rain-returns-goal, trap_rain-overflow_add-total-goal
-from Rattle.rain.specs use cell, cell_of_get, height_le_left, height_le_right, trap
-from Rattle.lemmas.specs use mx, mx_append_singleton, mx_ge, mx_ge_start, sumf, sumf_mono
+from Rattle.rain.specs use cell, cell_of_get, height_le_left, height_le_right, mx, mx_append_singleton, mx_ge, mx_ge_start, sumf, sumf_mono, trap
 -- the imports above
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
