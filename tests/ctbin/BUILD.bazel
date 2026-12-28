@@ -1,0 +1,14 @@
+# Copyright 2026 Anthropic PBC
+# SPDX-License-Identifier: Apache-2.0
+
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(name = "ctbin")
+
+genrule(
+    name = "ct_lint_check",
+    srcs = [":ctbin"],
+    outs = ["ct_lint_check.txt"],
+    cmd = "python3 $(location //tools:ct_lint.py) $(location :ctbin) ctbin::branchless > $(OUTS) && ! python3 $(location //tools:ct_lint.py) $(location :ctbin) ctbin::branchy >> $(OUTS)",
+    tools = ["//tools:ct_lint.py"],
+)

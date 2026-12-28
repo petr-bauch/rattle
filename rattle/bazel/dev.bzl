@@ -48,6 +48,8 @@ def dev_script(ctx, interfaces, codegen_interfaces):
     logic = logic_for(ctx, "theorem")
 
     common = ["--trial"] + crate_words(ctx) + limits_for(ctx, "theorem") + axiom_words(ctx)
+    if getattr(ctx.attr, "require_contracts", False):
+        common += ["--require-contracts"]
     common += _each("--logic-hashes", [logic.hashes]) + _each("--checked-logic", [logic.checked])
     for name, root in logic.roots.items():
         common += ["--logic", "%s=%s" % (name, root.short_path.rpartition("/")[0])]

@@ -50,7 +50,7 @@ use crate::select::{Selected, Selection, select, select_usable};
 use crate::theorem::starts::add_starts;
 use crate::verdict::owners;
 use crate::{Contracts, Crate, Error, Interfaces, Prover, closures, link};
-use antt::{File, Interface, LargeModule, Mentions, Module, Project};
+use antt::{File, Interface, LargeModule, Location, Mentions, Module, Project};
 use assembly::Code;
 use authored::Authored;
 use base::{IdVec, ItemId, ItemPath, Name};
@@ -472,11 +472,24 @@ impl Prover {
             pool,
         );
 
+        let (obligation_lines, without_contracts) = answers.obligations(krate, selection.is_trial);
+        printed.extend(obligation_lines);
+
         // As in `check_theorem`. Each goes before what it borrows from.
         std::mem::forget((wanted, trimmed, in_scope, selected, opaque, of_closures));
         std::mem::forget((plan, hiding, debts, answers, words, owed, laws));
         std::mem::forget((headers, known, inferred));
         let (checked, machine_code) = outcome?;
+        if selection.requires_contracts
+            && let Some((without, location)) = without_contracts
+        {
+            return Err(vec![Error::NoRule(
+                location,
+                format!(
+                    "these proved functions have no contract goals (no `ensures`/`requires` clauses): {without}\ngive each an `ensures` (and `requires` where it assumes anything), or drop `--require-contracts`"
+                ),
+            )]);
+        }
         match layers {
             Some(layers) => Ok(Some((completed(layers, machine_code, foreign), checked))),
             None => Ok(None),

@@ -1,0 +1,33 @@
+#![targets("x86_64-linux")]
+
+use core::hint::{black_box, ct_lt_mask, ct_select};
+
+/// Deliberately branchy: a call in each arm keeps a conditional jump in
+/// the emitted code, so `ct_lint.py` must flag `ctbin::branchy`.
+#[inline(never)]
+#[total]
+fn branchy(x: u32, y: u32) -> u32
+    ensures { result ≡ cond (ltb x y) x y }
+{
+    if x < y { black_box(x) } else { black_box(y) }
+}
+
+/// The branch-free spelling of the same minimum, through the proved
+/// `core::hint` masks. `ct_lint.py` must report 0 conditional branches.
+#[inline(never)]
+#[total]
+fn branchless(x: u32, y: u32) -> u32
+    ensures { result ≡ cond (ltb x y) x y }
+{
+    let m = ct_lt_mask(x, y);
+    ct_select(m, x, y)
+}
+
+fn main() {
+    let x = black_box(1u32);
+    let y = black_box(2u32);
+    black_box(branchy(x, y));
+    black_box(branchless(x, y));
+    black_box(core::hint::ct_ge_mask(x, y));
+    black_box(core::hint::ct_eq_mask(x, y));
+}

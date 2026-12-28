@@ -8,7 +8,7 @@ from Rattle.core.crate.proofs.Numbers.Integers.NonZero.Methods {𝓁} use
 from Rattle.core.crate.proofs.Numbers.Operators.Arithmetic use word_width
 from Rattle.core.specs.Lemmas.Numbers.Integers.Digits use more
 from Rattle.core.specs.Lemmas.Numbers.Integers.Signed use signed
-from native.Bits use le-bit_or_left, le-bit_or_right
+from native.Bits use bit_laws, digit_laws, le-bit_or_left, le-bit_or_right
 pub mod Agreeing
 pub mod Concurrency
 pub mod Unsafe
@@ -1540,6 +1540,7 @@ pub from Rattle.core.crate.proofs.Numbers.Integers.Word {𝓁} use
     num-signed-mixed-impl-isize-checked_sub_unsigned-returns,
     num-unsigned-mixed-impl-usize-checked_signed_diff-returns
 
+pub ruleset hint-default_tactic = (default_tactic, bit_laws, digit_laws, word_width, usize_bits_cases)
 pub ruleset num-unsigned-default_tactic = (more, word_width, usize_bits_cases)
 pub ruleset num-signed-default_tactic = (signed, word_width, usize_bits_cases)
 pub ruleset num-wrappers-default_tactic = (default_tactic, usize_bits_cases)

@@ -39,6 +39,9 @@ struct Attempt {
     location: Location,
     given_text: String,
     goals: Vec<Tried>,
+    /// Whether this attempt's function is among those being proved, rather
+    /// than only mentioned.
+    is_proved: bool,
     /// A static has none.
     skeleton: Option<Skeleton>,
 }
@@ -141,7 +144,19 @@ impl Answers {
                 claim,
                 Some(location),
             );
-            if is_whole || !is_proved {
+            if is_whole && is_proved {
+                // Answered whole in proofs/: it still counts as a discharged goal.
+                goals.push(Tried {
+                    key,
+                    known_text: known_text.clone(),
+                    text: text.clone(),
+                    open: None,
+                    refusal: None,
+                    lacks_tactic: false,
+                });
+                continue;
+            }
+            if !is_proved {
                 continue;
             }
 
@@ -196,6 +211,7 @@ impl Answers {
             location,
             given_text: proof.given_text.clone(),
             goals,
+            is_proved,
             skeleton: Some(Skeleton::of(function, proof)),
         });
     }
@@ -248,6 +264,7 @@ impl Answers {
             location,
             given_text: String::new(),
             goals,
+            is_proved: true,
             skeleton: None,
         });
         cited
@@ -329,16 +346,89 @@ impl Answers {
         None
     }
 
+    /// The lines a crate's proof reports in a trial: per function, how many
+    /// of its goals were discharged, and a `no_obligations` line when no
+    /// function has a contract goal. With them, the names and place of the
+    /// proved functions (other than `main`) that have no contract goal: a
+    /// function whose goals are all overflow and casts, or none at all, has
+    /// no declared contracts to prove. Goals proved by hand count too.
+    #[never_panics]
+    pub fn obligations(
+        &self,
+        krate: &str,
+        is_trial: bool,
+    ) -> (Vec<String>, Option<(String, Location)>) {
+        let by_hand = self
+            .written
+            .keys()
+            .filter(|name| name.as_str().ends_with("-by_hand"))
+            .count();
+        let (mut lines, mut without_names, mut without_at, mut any_clause) =
+            (Vec::new(), String::new(), None, by_hand > 0);
+        for attempt in &self.attempts {
+            if attempt.skeleton.is_none() || !attempt.is_proved {
+                continue;
+            }
+            let (mut generated, mut discharged, mut clause) = (0usize, 0usize, false);
+            for goal in &attempt.goals {
+                generated += 1;
+                if goal.refusal.is_none() {
+                    discharged += 1;
+                }
+                if goal.text.starts_with("goal returns")
+                    || goal.text.starts_with("goal requires")
+                {
+                    clause = true;
+                }
+            }
+            if clause {
+                any_clause = true;
+            } else if attempt.name.as_str() != "main" {
+                if without_at.is_none() {
+                    without_at = Some(attempt.location);
+                }
+                if !without_names.is_empty() {
+                    without_names.push_str(", ");
+                }
+                without_names.push_str(&format!("`{}`", attempt.name.as_str()));
+            }
+            if is_trial {
+                lines.push(format!(
+                    "{krate}: {} proved {discharged}/{generated} goals",
+                    attempt.name.as_str()
+                ));
+            }
+        }
+        if is_trial && !any_clause {
+            if without_names.is_empty() {
+                lines.push(format!("{krate}: no_obligations (no contract goals generated)"));
+            } else {
+                lines.push(format!(
+                    "{krate}: no_obligations (no contract goals generated; no contracts to prove: {without_names})"
+                ));
+            }
+        }
+        let without = match without_at {
+            Some(at) => Some((without_names, at)),
+            None => None,
+        };
+        (lines, without)
+    }
+
     /// Ends each report of a function's goals with what its author could write first.
     #[never_panics]
     pub fn add_skeletons(&self, errors: &mut [Error], plan: &Plan<'_>, hiding: &Hiding) {
         for error in errors {
+            let tactic_failed = matches!(error, Error::TacticFailed(..));
             match error {
                 Error::Unanswered(_, name, text) | Error::TacticFailed(_, name, text) => {
                     for attempt in &self.attempts {
                         if attempt.name == *name {
                             text.push_str(&attempt.skeletons(plan, hiding, &self.marks));
                         }
+                    }
+                    if tactic_failed {
+                        text.push_str(&ruleset_hints(text.as_str()));
                     }
                 }
                 _ => {}
@@ -396,6 +486,42 @@ fn note_among(attempts: &mut [Attempt], key: Location, message: &String) -> bool
         }
     }
     false
+}
+
+/// Rulesets that often close goals mentioning these operations. Only the
+/// `goal ...` lines are read: the hypotheses printed with each goal mention
+/// integer bounds like `2 ^ 32` on every arithmetic failure.
+#[never_panics]
+fn ruleset_hints(text: &str) -> String {
+    let (mut bits, mut elems) = (false, false);
+    for line in text.lines() {
+        let line = line.trim_start();
+        if !line.starts_with("goal ") {
+            continue;
+        }
+        if line.contains("bit_and")
+            || line.contains("bit_or")
+            || line.contains("bit_xor")
+            || line.contains("test_bit")
+        {
+            bits = true;
+        }
+        if line.contains("get_elem?") {
+            elems = true;
+        }
+    }
+    let mut out = String::new();
+    if bits {
+        out.push_str(
+            "hint: these goals mention bit operations; adding `bit_laws, digit_laws` from `native.Bits` to the default tactic often closes them\n",
+        );
+    }
+    if elems {
+        out.push_str(
+            "hint: these goals mention `get_elem?`; adding `elements_take_drop` from `native.List`, or the `with_elements` ruleset from `Rattle.core.specs.Lemmas.Auto`, to the default tactic often closes them\n",
+        );
+    }
+    out
 }
 
 fn note_no_tactic(attempts: &mut [Attempt], key: Location) {

@@ -64,8 +64,15 @@ _COMPILERS_MEGABYTES = {"contracts": 2400, "theorem": 3600, "typing": 2000, "ver
 _LARGE_COMPILERS_CONTRACTS_MEGABYTES = 6700
 
 def crate_name(ctx):
-    """A crate's helper targets add a dot and a suffix to its name."""
-    return ctx.label.name.partition(".")[0]
+    """A crate's helper targets add a dot and a suffix to its name.
+
+    Hyphens map to underscores, as in Cargo: a target named `block-codec`
+    is the crate `block_codec`, in module paths and on the compiler's
+    command line. The duplicate-name check in rules.bzl compares these
+    normalized names, so `block-codec` and `block_codec` in one program
+    collide by name there.
+    """
+    return ctx.label.name.partition(".")[0].replace("-", "_")
 
 def is_library(ctx):
     """Only a crate in its own folder of //library is the standard library's."""
@@ -245,11 +252,12 @@ def prove_crate(ctx, interfaces, codegen_interfaces, is_shared):
     layouts_below = depset(transitive = [dep.layouts for dep in deps])
 
     specs, proofs = read_by_contracts(ctx), ctx.files.proofs
+    require_contracts = ["--require-contracts"] if ctx.attr.require_contracts else []
     contracts = _run_crate_step(ctx, "contracts", interfaces, codegen_interfaces, direct, _antt_files(ctx, "--antt", "specs", specs), passed + specs, [layouts, passed_on, records])
 
     # The contracts and typing steps are for other crates to share, so a program skips both. Its theorem
     # checks its contracts, and its verdict checks its types. A crate with its tests does the same.
-    options = selection(ctx) + _antt_files(ctx, "--antt", "proofs", proofs)
+    options = selection(ctx) + _antt_files(ctx, "--antt", "proofs", proofs) + require_contracts
     if not is_shared:
         alone = options + if_io_tests(ctx, interfaces) + _antt_files(ctx, "--spec", "specs", specs)
         theorem = _run_crate_step(ctx, "theorem", interfaces, codegen_interfaces, direct, alone, passed + specs + proofs)
@@ -296,6 +304,7 @@ PROOF_ATTRIBUTES = CHECKED_ATTRIBUTES | {
     "needs_type_depth": attr.int(doc = "Its theorem holds for every `max_type_depth` from this one up. It is proved at this depth, so its constants and futures have to fit. By default that is the build's.", default = -1),
     "proofs": attr.label_list(doc = "The files of its proofs/.", allow_files = [".antt"]),
     "proved": attr.bool(doc = "Whether building it checks its proofs.", default = True),
+    "require_contracts": attr.bool(doc = "Refuse a proved function that generated no proof goals, instead of only reporting it in trials.", default = False),
     "processor": attr.string(values = ["", "x86-64-v3", "x86-64-v4+vbmi2+vnni+vpopcntdq"], doc = "With `x86-64-v4+vbmi2+vnni+vpopcntdq`, its `asm fn`s for that processor run their code. A program and the crates below it that have such functions have to agree, and a verdict with such code holds only there. An unproved build ignores this."),
     "sliced": attr.bool(doc = "Whether each verdict takes only the items that the program's unsliced crates reach, and links and type checks those again. That is faster for a large library of which programs use little."),
     "specs": attr.label_list(doc = "The files of its specs/ and lemmas/.", allow_files = [".antt"]),
