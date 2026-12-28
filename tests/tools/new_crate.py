@@ -77,7 +77,7 @@ def main() -> int:
     if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
         print(f"new_crate.py: `{raw}` is not a crate name", file=sys.stderr)
         return 2
-    if name in {"crate", "self", "Self", "super", "extern"}:
+    if name in {"_", "crate", "self", "Self", "super", "extern"}:
         print(f"new_crate.py: a crate can't be named `{name}`", file=sys.stderr)
         return 2
 

@@ -3,7 +3,7 @@
 
 from RattleGenerated.Prelude use ThisTarget
 mod Answers {𝓁} ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use ◌-◌
+from Prim.Native.Nat use ◌-◌, ◌≤◌
 use Rattle.goal_lemmas.specs.Loops as loops
 use Rattle.prover.crate.given {𝓁} as goal
 
@@ -35,6 +35,9 @@ abbrev pub generated-answers-impl-Answers-obligations :
 generated-answers-impl-Answers-obligations = record {
   loop-attempt =
       λ now. loops.Counted now.attempt-iterator-initial now.attempt-iterator λ attempt-index. Unit;
+  loop-goal =
+      λ now. loops.Counted now.goal-iterator-initial now.goal-iterator λ goal-index.
+        (now.generated ≤ goal-index) × (now.discharged ≤ goal-index);
 }
 
 abbrev pub generated-answers-impl-Answers-fill : goal.generated-answers-impl-Answers-fill-given {0}

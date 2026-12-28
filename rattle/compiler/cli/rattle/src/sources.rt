@@ -138,6 +138,12 @@ impl<'a> Sources<'a> {
             first = false;
             out.push_str(&json_object(&self.text_of(error)));
         }
+        if errors.len() > limits::MAX_PRINTED_ERRORS {
+            let more = errors.len() - limits::MAX_PRINTED_ERRORS;
+            out.push_str(&format!(
+                ",{{\"severity\":\"error\",\"message\":\"and {more} more errors omitted\"}}"
+            ));
+        }
         out.push_str("]\n");
         out
     }
@@ -444,11 +450,33 @@ fn json_object(text: &str) -> String {
 
 #[never_panics]
 fn json_location(text: &str) -> Option<(String, u32, u32)> {
-    let rest = text.split_once("--> ")?.1;
-    let line_text = rest.lines().next()?;
-    let (before_column, column) = line_text.rsplit_once(':')?;
-    let (file, line) = before_column.rsplit_once(':')?;
-    Some((String::from(file.trim()), line.parse().ok()?, column.parse().ok()?))
+    for line in text.lines() {
+        let Some(rest) = line.trim_start().strip_prefix("--> ") else {
+            continue;
+        };
+        let (before_column, column) = rest.rsplit_once(':')?;
+        let (file, line) = before_column.rsplit_once(':')?;
+        return Some((
+            String::from(file.trim()),
+            line.parse().ok()?,
+            column.parse().ok()?,
+        ));
+    }
+    None
+}
+
+/// Wraps a plain-text report as one JSON diagnostic, for `--error-format
+/// json` steps whose failure came from a step other than the prover's.
+/// A report that is already a JSON array is kept as it is.
+#[never_panics]
+pub fn as_json_if(report: String, json: bool) -> String {
+    if !json || report.trim_start().starts_with('[') {
+        return report;
+    }
+    format!(
+        "[{{\"severity\":\"error\",\"message\":\"{}\"}}]\n",
+        json_escape(&report)
+    )
 }
 
 #[never_panics]

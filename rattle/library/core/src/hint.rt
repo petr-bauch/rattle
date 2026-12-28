@@ -31,9 +31,13 @@ pub fn select_unpredictable<T: Drop>(condition: bool, if_true: T, if_false: T) -
     if condition { if_true } else { if_false }
 }
 
-/// The all-ones mask when `a >= b`, and zero otherwise. Branch-free: the
-/// comparison is widened to `u64` so the subtraction cannot borrow, and the
-/// mask is materialized by arithmetic alone.
+/// The all-ones mask when `a >= b`, and zero otherwise. Branch-free as
+/// written: the comparison is widened to `u64` so the subtraction cannot
+/// borrow, and the mask is materialized by arithmetic alone. Plain
+/// `#[inline]` code has no barrier against an optimizer reintroducing a
+/// branch at high optimization; check shipped binaries with
+/// `tests/tools/ct_lint.py`, or prove assembly-level constant time with
+/// the formal layer in `rattle/logic/assembly`.
 #[inline]
 pub const fn ct_ge_mask(a: u32, b: u32) -> u32
     ensures { result ≡ cond (leb b a) 4294967295 0 }

@@ -92,7 +92,7 @@ fn run() -> Result<(), String>
     let started = Started::new();
     let pool = Pool::noting(first, &started);
 
-    match arguments.step {
+    let outcome = match arguments.step {
         Step::Expand => expand::run(&arguments, &pool),
         Step::Logic => proofs::logic(&arguments),
         Step::Contracts => proofs::contracts(&arguments, &pool),
@@ -121,6 +121,10 @@ fn run() -> Result<(), String>
         | Step::Imports
         | Step::Link => { cli::compile(&arguments, &pool) }
         Step::TestList => testing::list(&arguments, &pool),
+    };
+    match outcome {
+        Ok(()) => Ok(()),
+        Err(report) => Err(sources::as_json_if(report, arguments.error_json)),
     }
 }
 

@@ -41,7 +41,7 @@ pub struct Selection<'a> {
     pub dump: &'a [&'a str],
     /// Whether a trial has the records of all the contracts steps below.
     pub has_records: bool,
-    /// Whether a proved function that generated no goals refuses the crate.
+    /// Whether a proved function with no contract goals refuses the crate.
     pub requires_contracts: bool,
 }
 

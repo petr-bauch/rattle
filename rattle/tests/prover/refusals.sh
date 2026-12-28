@@ -303,13 +303,43 @@ if step theorem --contracts "$work/contracts" "${proofs[@]}" --error-format json
 fi
 grep -qF '"severity":"error"' "$work/errors" || { cat "$work/errors"; exit 1; }
 grep -qF 'goal overflow_add-result' "$work/errors" || { cat "$work/errors"; exit 1; }
-python3 -c 'import json, sys; d = json.load(open(sys.argv[1])); assert d and "goal overflow" in d[0]["message"] and "\n" in d[0]["message"], d' "$work/errors" \
+python3 -c 'import json, sys; d = json.load(open(sys.argv[1])); assert d and "goal overflow" in d[0]["message"] and "\n" in d[0]["message"], d; assert d[0].get("file", "").endswith("main.rt") and d[0].get("line", 0) >= 1 and d[0].get("column", 0) >= 1, d[0]' "$work/errors" \
   || exit 1
 
-# A function with no contracts generates no goals; `--require-contracts` refuses it.
+# A later `--error-format text` puts the output back to text.
+echo 'fn f(a: u8) -> u8 { a / 2 + 1 }' > "$work/main.rt"
+step contracts
+if step theorem --contracts "$work/contracts" "${proofs[@]}" --error-format json --error-format text 2> "$work/errors"; then
+  echo "expected the theorem step to be refused"
+  exit 1
+fi
+grep -qF '"severity"' "$work/errors" && { cat "$work/errors"; exit 1; }
+grep -qF 'error: `f` has goals' "$work/errors" || { cat "$work/errors"; exit 1; }
+
+# `--error-format json` on the contracts step, too.
+echo 'fn f(a: u8) -> u8 ensures { result ≡ missing } { a }' > "$work/main.rt"
+if step contracts --error-format json 2> "$work/errors"; then
+  echo "expected the contracts step to be refused"
+  exit 1
+fi
+python3 -c 'import json, sys; d = json.load(open(sys.argv[1])); assert d and d[0]["severity"] == "error", d' "$work/errors" \
+  || exit 1
+
+# A function with no contracts has no contract goals; `--require-contracts` refuses it.
 echo 'fn f(a: u8) -> u8 { a.wrapping_add(1) } fn main() {}' > "$work/main.rt"
 step contracts
-refused "generated no proof goals" "${proofs[@]}" --require-contracts
+refused "have no contract goals" "${proofs[@]}" --require-contracts
+
+# A function with contracts passes `--require-contracts`.
+echo 'fn f(a: u8) -> u8 ensures { result ≡ a } { a }' > "$work/main.rt"
+step contracts
+step theorem --contracts "$work/contracts" "${proofs[@]}" --require-contracts
+
+# `--only` proves only the named functions; an unselected contract-free
+# function does not refuse the trial.
+echo 'fn f(a: u8) -> u8 { a.wrapping_add(1) } fn g(a: u8) -> u8 ensures { result ≡ a } { a }' > "$work/main.rt"
+step contracts
+step theorem --contracts "$work/contracts" "${proofs[@]}" --require-contracts --only g
 
 # proofs/ may answer a function that `--only` skips. That answer is checked, but no other is asked for.
 answer_g() {

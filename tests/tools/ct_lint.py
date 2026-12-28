@@ -12,7 +12,11 @@ arithmetic are branchless and pass.
 Exit status is 1 when any checked function has a counted conditional
 branch, 2 on usage or input errors. This is an assembly-level check on
 the emitted code, complementary to the branch-free shapes in
-`core::hint::ct_*`; it is not a compiler proof.
+`core::hint::ct_*` and to the formal assembly constant-time layer
+(`rattle/logic/assembly/src/ConstantTime.antt`, `tests/ct_crypto` on
+`main`); it is not a compiler proof, and `#[inline]` helpers carry no
+barrier against an optimizer reintroducing a branch at high
+optimization — re-run this lint on the exact binary you ship.
 """
 
 import argparse
@@ -26,14 +30,16 @@ HEADER = re.compile(r"^[0-9a-f]+ <(.+)>:\s*$")
 INSTR = re.compile(r"^\s*[0-9a-f]+:\t[0-9a-f ]+\t(\S+)(?:\s+(.*?))?\s*$")
 
 
-def count_branches(disassembly: str) -> dict[str, int]:
+def count_branches(disassembly: str) -> tuple[dict[str, int], dict[str, set[str]]]:
     counts: dict[str, int] = {}
+    calls: dict[str, set[str]] = {}
     current: str | None = None
     for line in disassembly.splitlines():
         header = HEADER.match(line)
         if header:
             current = header.group(1)
             counts.setdefault(current, 0)
+            calls.setdefault(current, set())
             continue
         if current is None:
             continue
@@ -41,12 +47,17 @@ def count_branches(disassembly: str) -> dict[str, int]:
         if not m:
             continue
         mnemonic, operands = m.group(1), m.group(2) or ""
+        if mnemonic == "call":
+            target = re.search(r"<([^>]+)>", operands)
+            if target:
+                calls[current].add(target.group(1))
+            continue
         if mnemonic == "jmp" or not COND_JUMP.match(mnemonic):
             continue
-        if "_overflow" in operands:
+        if operands.rstrip().endswith("<_overflow>"):
             continue
         counts[current] += 1
-    return counts
+    return counts, calls
 
 
 def main() -> int:
@@ -66,16 +77,24 @@ def main() -> int:
         if not exe.is_file():
             print(f"ct_lint.py: {exe} is not a file", file=sys.stderr)
             return 2
-        text = subprocess.run(
-            ["objdump", "-d", str(exe)], capture_output=True, text=True
-        ).stdout
+        try:
+            run = subprocess.run(
+                ["objdump", "-d", str(exe)], capture_output=True, text=True
+            )
+        except FileNotFoundError:
+            print("ct_lint.py: objdump not found on PATH", file=sys.stderr)
+            return 2
+        if run.returncode != 0:
+            print(f"ct_lint.py: objdump failed: {run.stderr.strip()}", file=sys.stderr)
+            return 2
+        text = run.stdout
         if not text:
             print("ct_lint.py: objdump produced no output", file=sys.stderr)
             return 2
     else:
         ap.error("an executable or --from-file is required")
 
-    counts = count_branches(text)
+    counts, calls = count_branches(text)
     wanted = args.functions or [n for n in counts if n.endswith("::main")]
     if not wanted:
         print("ct_lint.py: no functions named and no ::main found", file=sys.stderr)
@@ -87,6 +106,9 @@ def main() -> int:
             return 2
         n = counts[name]
         print(f"{name}: conditional_branches={n}")
+        uninspected = sorted(c for c in calls.get(name, set()) if c not in counts)
+        if uninspected:
+            print(f"{name}: note: calls not inspected: {', '.join(uninspected)}")
         failed |= n > 0
     return 1 if failed else 0
 

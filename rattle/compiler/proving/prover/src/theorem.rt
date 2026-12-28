@@ -473,20 +473,20 @@ impl Prover {
         );
 
         let (obligation_lines, without_contracts) = answers.obligations(krate, selection.is_trial);
+        printed.extend(obligation_lines);
 
         // As in `check_theorem`. Each goes before what it borrows from.
         std::mem::forget((wanted, trimmed, in_scope, selected, opaque, of_closures));
         std::mem::forget((plan, hiding, debts, answers, words, owed, laws));
         std::mem::forget((headers, known, inferred));
         let (checked, machine_code) = outcome?;
-        printed.extend(obligation_lines);
         if selection.requires_contracts
             && let Some((without, location)) = without_contracts
         {
             return Err(vec![Error::NoRule(
                 location,
                 format!(
-                    "these proved functions generated no proof goals, so they have no contracts to prove: {without}\ngive each an `ensures` (and `requires` where it assumes anything), or drop `--require-contracts`"
+                    "these proved functions have no contract goals (no `ensures`/`requires` clauses): {without}\ngive each an `ensures` (and `requires` where it assumes anything), or drop `--require-contracts`"
                 ),
             )]);
         }

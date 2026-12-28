@@ -80,8 +80,8 @@ options:
   --trial                   report what is unproved, and write no theorem; the full step can still
                             fail after it, as on an asm fn's bytes
   --no-callees              with --trial and --only, leave the functions that those use unproved
-  --require-contracts       refuse a proved function that generated no proof goals (no
-                            contracts), instead of only reporting it
+  --require-contracts       refuse a proved function with no contract goals (no
+                            `ensures`/`requires` clauses), instead of only reporting it
   --error-format FORMAT     `json` prints a proving step's diagnostics as one JSON array of
                             {severity, file, line, column, message} objects, with each
                             message kept whole, continuation lines included; the default
@@ -217,6 +217,7 @@ pub struct Arguments<'a> {
     pub lists_only: bool,
     pub requires_contracts: bool,
     pub error_json: bool,
+    pub error_format_given: bool,
     pub dump_modules: Vec<&'a str>,
     pub writes_mir: bool,
     pub refuses_fallback: bool,
@@ -278,6 +279,7 @@ impl<'a> Arguments<'a> {
             lists_only: false,
             requires_contracts: false,
             error_json: false,
+            error_format_given: false,
             dump_modules: Vec::new(),
             writes_mir: false,
             refuses_fallback: false,
@@ -388,11 +390,11 @@ impl<'a> Arguments<'a> {
                 "error: only the `theorem` step takes `--require-contracts`",
             ));
         }
-        if arguments.error_json
+        if arguments.error_format_given
             && !matches!(arguments.step, Step::Contracts | Step::Theorem)
         {
             return Err(String::from(
-                "error: `--error-format json` is for the `contracts` and `theorem` steps",
+                "error: `--error-format` is for the `contracts` and `theorem` steps",
             ));
         }
         if !arguments.dump_modules.is_empty()
@@ -445,7 +447,7 @@ impl<'a> Arguments<'a> {
             ("--antt", !self.antt_files.is_empty()),
             ("--spec", !self.spec_files.is_empty()),
             ("--require-contracts", self.requires_contracts),
-            ("--error-format", self.error_json),
+            ("--error-format", self.error_format_given),
             ("--only", !self.only.is_empty()),
             ("--list-only", self.lists_only),
             ("--dump-module", !self.dump_modules.is_empty()),
@@ -666,8 +668,14 @@ impl<'a> Arguments<'a> {
             "--antt" => self.antt_files.push(value),
             "--records" => self.records.push(value),
             "--spec" => self.spec_files.push(value),
-            "--error-format" if value == "json" => self.error_json = true,
-            "--error-format" if value == "text" => {}
+            "--error-format" if value == "json" => {
+                self.error_json = true;
+                self.error_format_given = true;
+            }
+            "--error-format" if value == "text" => {
+                self.error_json = false;
+                self.error_format_given = true;
+            }
             "--error-format" => {
                 return Err(format!(
                     "error: `--error-format {value}` isn't `json` or `text`"

@@ -1,10 +1,10 @@
 # Triage of the external-agent feedback appendix
 
-The main feedback items are tracked in the implementation plan derived from
-`~/rattle-feedback.md` (the `rattle-base64` build). This file covers only the
-appendix, which concerns Rattle Agentic Forge and `rattle-forge.py`. There is
-no Forge in this repository, so most bullets are not actionable here; they are
-recorded so nobody re-derives the mapping later.
+This file records what became of the external-agent feedback appendix (the
+`rattle-base64` build). The main feedback items themselves shipped in PR #8;
+this covers the appendix, which concerns Rattle Agentic Forge and
+`rattle-forge.py`. There is no Forge in this repository, so most bullets are
+not actionable here; they are recorded so nobody re-derives the mapping later.
 
 ## Already solved by this repository's tooling
 
@@ -15,12 +15,16 @@ recorded so nobody re-derives the mapping later.
 ## Transferable to this repository
 
 - **`elf_lint` branch information.** A count of conditional branches (and a
-  disassembly summary) is what constant-time review needs. Folded into the
-  `#[constant_time]` MIR check in the plan: the check reports branch counts
-  rather than only refusing.
+  disassembly summary) is what constant-time review needs. Shipped as
+  `tests/tools/ct_lint.py`, which counts conditional jumps in the emitted
+  assembly (a `ctbin::branchy` fixture must fail it; `ctbin::branchless`
+  must pass). This sits alongside the formal assembly constant-time layer
+  merged in PR #7 (`rattle/logic/assembly/src/ConstantTime.antt`,
+  `tests/ct_crypto`); `ct_lint.py` is the cheap pre-check, that layer is
+  the proof.
 - **Opaque skip reasons.** The analogous risk here is a silent pass. The
-  obligation-accounting work (`no_obligations` verdicts, per-function goal
-  counts, a discharge sidecar) is the same fix in this codebase's terms:
+  obligation accounting shipped in PR #8 (`no_obligations` trial lines,
+  per-function goal counts) is the same fix in this codebase's terms:
   every green result says what was actually checked.
 - **Structured JSON schema for `audit challenge --witness`.** The analogue
   here is the machine-readable diagnostics flag; schemas for structured
