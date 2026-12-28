@@ -18,7 +18,7 @@ from std.List use
 from std.Logic use ∥∥₁_map, ∥∥₁_prop, ◌↔◌, ◌≢◌
 use std.Logic.Or
 use std.Nat as M
-from std.Option use Option, none, some
+from std.Option use Option, none, none-ne-some, some, some-injective
 from std.Path use Path, ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 mod _ {ℓ} {A : Type ℓ} where
@@ -244,6 +244,13 @@ mod _ {ℓ} {A : Type ℓ} where
   get_elem?-eq-none [] h = refl
   get_elem?-eq-none (x ∷ xs) {n = zero} h = absurd (not-suc-le-zero h)
   get_elem?-eq-none (x ∷ xs) {n = suc n} h = get_elem?-eq-none xs (le_of_suc-le-suc h)
+
+  pub get_or_of_get_elem?_eq_some :
+      (l : List A) (d : A) {n : ℕ} {x : A} → get_elem? l n ≡ some x → get_or l n d ≡ x
+  get_or_of_get_elem?_eq_some [] _ {n = zero} h = absurd (none-ne-some _ h)
+  get_or_of_get_elem?_eq_some [] _ {n = suc _} h = absurd (none-ne-some _ h)
+  get_or_of_get_elem?_eq_some (y ∷ _) _ {n = zero} h = some-injective y _ h
+  get_or_of_get_elem?_eq_some (_ ∷ xs) d {n = suc n} h = get_or_of_get_elem?_eq_some xs d h
 
   pub get_or-append :
       (s t : List A) (d : A) (n : ℕ) → n < length s → get_or (s ++ t) n d ≡ get_or s n d

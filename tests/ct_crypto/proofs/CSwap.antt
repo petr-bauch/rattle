@@ -1,0 +1,282 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Combined proof for `cswap_u64`:
+--   1. Constant-time leakage trace + exact step count (`13 * n + 6`) under `RunsWithLeakage`.
+--   2. Functional correctness (`Implements`) derived directly via `wl_sound`.
+
+from Prim.Native.Nat use bit_and, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleAssembly.Body use
+    Argument, Implements, IsValid, array, by_value, passed, unique_slice, unsigned
+from RattleAssembly.Calls use
+    Entry, IsEntry, IsExit, Passed, area_at, areas_of, element, registers_at, rights_to, saved
+from RattleAssembly.ConstantTime use RunsWithLeakage, Trace, ev_load, ev_store
+from RattleAssembly.Proofs.ConstantTime use WlFrom, wl_begin, wl_run, wl_sound
+from RattleAssembly.Proofs.Running use Contents, Job, job, stored, stored-one-at, stored-other, within
+from RattleAssembly.State use Registers, r8, r9, rax, rdi, rdx, rsi, size64
+from Rattle.ct_crypto.specs.CSwap use
+    at64, code, cswap_args, cswap_claims, cswap_left, epilogue_trace, expected_steps,
+    expected_trace, loop_head, loop_trace
+from native.Bits use
+    bit_and-sub-one, bit_and-zero, bit_xor-lt-two-pow, bit_xor-zero, bit_xor_cancel_left,
+    bit_xor_comm
+from native.Bool use eqb, ltb, ltb-eq-true_iff
+from native.List use ext_get_or, get_or, length
+from std.Bool use Bool, cond, false, true
+from std.List use List, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use none
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ## Bitwise XOR-masking lemmas
+
+bit_and_all_ones : (x : ℕ) → x < 2 ^ 64 → bit_and x (2 ^ 64 - 1) ≡ x
+bit_and_all_ones x h = bit_and-sub-one x (2 ^ 64) omega refl ∙ omega
+
+xor_swap_a : (x y : ℕ) → x < 2 ^ 64 → y < 2 ^ 64
+    → bit_xor x (bit_and (bit_xor y x) (2 ^ 64 - 1)) ≡ y
+xor_swap_a x y hx hy =
+    let bound : bit_xor y x < 2 ^ 64 = bit_xor-lt-two-pow 64 y x hy hx in
+    rw (bit_and_all_ones (bit_xor y x) bound, bit_xor_comm y x) (bit_xor_cancel_left x y)
+
+xor_swap_b : (x y : ℕ) → x < 2 ^ 64 → y < 2 ^ 64
+    → bit_xor y (bit_and (bit_xor y x) (2 ^ 64 - 1)) ≡ x
+xor_swap_b x y hx hy =
+    let bound : bit_xor y x < 2 ^ 64 = bit_xor-lt-two-pow 64 y x hy hx in
+    rw (bit_and_all_ones (bit_xor y x) bound) (bit_xor_cancel_left y x)
+
+xor_keep : (x y : ℕ) → bit_xor x (bit_and (bit_xor y x) 0) ≡ x
+xor_keep x y = rw (bit_and-zero (bit_xor y x)) (bit_xor-zero x)
+
+cond_len : (c : ℕ) (x y : List ℕ) → length x ≡ length y → length (cond (eqb c 1) x y) ≡ length y
+cond_len c x y p = go (eqb c 1) refl
+  where
+    go : (f : Bool) → eqb c 1 ≡ f → length (cond f x y) ≡ length y
+    go true _ = p
+    go false _ = refl
+
+cond_elem : (c : ℕ) (x y : List ℕ)
+    → ((i : ℕ) → i < length x → get_or x i 0 < 2 ^ 64)
+    → ((i : ℕ) → i < length y → get_or y i 0 < 2 ^ 64)
+    → (i : ℕ) → i < length (cond (eqb c 1) x y)
+    → get_or (cond (eqb c 1) x y) i 0 < 2 ^ 64
+cond_elem c x y hx hy i hi = go (eqb c 1) refl hi
+  where
+    go : (f : Bool) → eqb c 1 ≡ f → i < length (cond f x y) → get_or (cond f x y) i 0 < 2 ^ 64
+    go true _ h = hx i h
+    go false _ h = hy i h
+
+stored_one_at : (v : ℕ) (f : ℕ → ℕ) (i : ℕ) → v < 2 ^ 64 → stored size64 i 1 v f i ≡ v
+stored_one_at v f i hv = stored-one-at size64 i v f hv
+
+stored_one_other : (v : ℕ) (f : ℕ → ℕ) (i j : ℕ) → j ≢ i → stored size64 i 1 v f j ≡ f j
+stored_one_other v f i j hne = stored-other size64 i 1 v f j (omega hne)
+
+cond_at : (c : ℕ) (x y : List ℕ) (i : ℕ)
+    → get_or (cond (eqb c 1) x y) i 0 ≡ cond (eqb c 1) (get_or x i 0) (get_or y i 0)
+cond_at c x y i = go (eqb c 1) refl
+  where
+    go : (f : Bool) → eqb c 1 ≡ f
+        → get_or (cond f x y) i 0 ≡ cond f (get_or x i 0) (get_or y i 0)
+    go true _ = refl
+    go false _ = refl
+
+-- ## Main proof: `RunsWithLeakage` for `cswap_u64`
+
+mod _ (a b : List ℕ) (choice : ℕ)
+    (same_len : length a ≡ length b)
+    (is_bit : (choice ≡ 0) ⊎ (choice ≡ 1))
+    where
+  abbrev args : List Argument
+  args = cswap_args a b choice
+
+  abbrev call : List Passed
+  call = passed args (cswap_left a b choice)
+
+  abbrev desired_a : ℕ → ℕ
+  desired_a i = cond (eqb choice 1) (at64 b i) (at64 a i)
+
+  abbrev desired_b : ℕ → ℕ
+  desired_b i = cond (eqb choice 1) (at64 a i) (at64 b i)
+
+  record Progress (entry : Entry) (i : ℕ) (s : Registers) (c : Contents) : Type 0 where
+    kept : saved s ≡ saved (registers_at entry)
+    regs :
+        (s.general rdi ≡ entry.general rdi)
+        × (s.general rdx ≡ entry.general rdx)
+        × (s.general rsi ≡ length a)
+        × (s.general rax ≡ i)
+        × (s.general r9 ≡ cond (eqb choice 1) (2 ^ 64 - 1) 0)
+        × i ≤ length a
+    a_done : (j : ℕ) → j < i → c 0 j ≡ desired_a j
+    a_left : (j : ℕ) → i ≤ j → j < length a → c 0 j ≡ at64 a j
+    b_done : (j : ℕ) → j < i → c 1 j ≡ desired_b j
+    b_left : (j : ℕ) → i ≤ j → j < length b → c 1 j ≡ at64 b j
+
+  mod _ (entry : Entry)
+      (a_valid : IsValid (array (unsigned size64) (length a)) a)
+      (b_valid : IsValid (array (unsigned size64) (length b)) b)
+      (bounds : entry.general rdi + 8 * length a < 2 ^ 64
+        × entry.general rdx + 8 * length b < 2 ^ 64)
+      where
+    abbrev this : Job
+    this = job code call none entry
+
+    loop_step : (left i : ℕ) (s : Registers) (c : Contents)
+        → length a - i ≡ left
+        → Progress entry i s c
+        → WlFrom this loop_head s c
+            (loop_trace (entry.general rdi) (entry.general rdx) i left ++ epilogue_trace)
+            (13 * left + 3)
+    loop_step zero i s c rem now =
+        let done_eq : i ≡ length a = omega now.regs in
+        wl_run (refl, _, 2, refl, omega,
+          (λ _. (_, 1, refl, omega,
+              wl_run (refl, refl,
+                (now.kept, tt,
+                  ((λ j hj. now.a_done j (rw done_eq hj) ∙ sym (cond_at choice b a j)),
+                    ((λ j hj. now.b_done j (rw (done_eq ∙ same_len) hj) ∙ sym (cond_at choice a b j)),
+                      tt))))),
+            λ h. absurd (grind_qf (h, now.regs, rem))))
+    loop_step (suc left) i s c rem now =
+        let more : i < length a = omega now.regs in
+        let b_more : i < length b = rw (← same_len) more in
+        let ai_bound : at64 a i < 2 ^ 64 = a_valid.1 i more in
+        let bi_bound : at64 b i < 2 ^ 64 = b_valid.1 i b_more in
+        let old_a : c 0 i ≡ at64 a i = now.a_left i omega more in
+        let old_b : c 1 i ≡ at64 b i = now.b_left i omega b_more in
+        let new_a_eq :
+            bit_xor (c 0 i) (bit_and (bit_xor (c 1 i) (c 0 i)) (s.general r9)) ≡ desired_a i =
+          elim is_bit [
+            | inl c0 ↦
+                rw (now.regs.4, c0, old_a, old_b) (xor_keep (at64 a i) (at64 b i))
+            | inr c1 ↦
+                rw (now.regs.4, c1, old_a, old_b) (xor_swap_a (at64 a i) (at64 b i) ai_bound bi_bound)
+          ] in
+        let new_b_eq :
+            bit_xor (c 1 i) (bit_and (bit_xor (c 1 i) (c 0 i)) (s.general r9)) ≡ desired_b i =
+          elim is_bit [
+            | inl c0 ↦
+                rw (now.regs.4, c0, old_a, old_b, bit_xor_comm (at64 b i) (at64 a i))
+                  (xor_keep (at64 b i) (at64 a i))
+            | inr c1 ↦
+                rw (now.regs.4, c1, old_a, old_b) (xor_swap_b (at64 a i) (at64 b i) ai_bound bi_bound)
+          ] in
+        let next_iter =
+          loop_step left (i + 1) _ _ omega (record {
+            kept = now.kept;
+            regs = omega now.regs;
+            a_done = λ j hj.
+                let cases : (j < i) ⊎ (j ≡ i) = omega in
+                elim cases [
+                  | inl lt ↦ stored_one_other _ (c 0) i j (λ e. omega) ∙ now.a_done j lt
+                  | inr eq ↦ rw eq (stored_one_at _ (c 0) i (rw new_a_eq (elim is_bit [ inl c0 ↦ rw c0 ai_bound | inr c1 ↦ rw c1 bi_bound ])) ∙ new_a_eq)
+                ];
+            a_left = λ j h1 h2. stored_one_other _ (c 0) i j (λ e. omega) ∙ now.a_left j omega h2;
+            b_done = λ j hj.
+                let cases : (j < i) ⊎ (j ≡ i) = omega in
+                elim cases [
+                  | inl lt ↦ stored_one_other _ (c 1) i j (λ e. omega) ∙ now.b_done j lt
+                  | inr eq ↦ rw eq (stored_one_at _ (c 1) i (rw new_b_eq (elim is_bit [ inl c0 ↦ rw c0 bi_bound | inr c1 ↦ rw c1 ai_bound ])) ∙ new_b_eq)
+                ];
+            b_left = λ j h1 h2. stored_one_other _ (c 1) i j (λ e. omega) ∙ now.b_left j omega h2;
+          }) in
+        let addr_a : (entry.general rdi + i * 8 + 0) % 2 ^ 64 ≡ entry.general rdi + 8 * i = omega in
+        let addr_b : (entry.general rdx + i * 8 + 0) % 2 ^ 64 ≡ entry.general rdx + 8 * i = omega in
+        let s_addr_a : (s.general rdi + s.general rax * 8 + 0) % 2 ^ 64 ≡ entry.general rdi + 8 * i =
+          ap (λ x. (x + s.general rax * 8 + 0) % 2 ^ 64) now.regs.0
+          ∙ ap (λ y. (entry.general rdi + y * 8 + 0) % 2 ^ 64) now.regs.3
+          ∙ addr_a in
+        let s_addr_b : (s.general rdx + s.general rax * 8 + 0) % 2 ^ 64 ≡ entry.general rdx + 8 * i =
+          ap (λ x. (x + s.general rax * 8 + 0) % 2 ^ 64) now.regs.1
+          ∙ ap (λ y. (entry.general rdx + y * 8 + 0) % 2 ^ 64) now.regs.3
+          ∙ addr_b in
+        let ev_la = λ (rest : Trace). ap (λ x. ev_load x 8 ∷ rest) (sym s_addr_a) in
+        let ev_lb = λ (rest : Trace). ap (λ x. ev_load x 8 ∷ rest) (sym s_addr_b) in
+        let ev_sa = λ (rest : Trace). ap (λ x. ev_store x 8 ∷ rest) (sym s_addr_a) in
+        let ev_sb = λ (rest : Trace). ap (λ x. ev_store x 8 ∷ rest) (sym s_addr_b) in
+        let i_lt : s.general rax < s.general rsi = omega now.regs in
+        let ltb_t : ltb (s.general rax) (s.general rsi) ≡ true = (ltb-eq-true_iff _ _).1 i_lt in
+        wl_run (refl, _, 13 * left + 15, refl, omega,
+          (λ h. absurd (grind_qf only (h, ltb_t)),
+            λ _. (_, 13 * left + 14, refl, omega,
+              (refl, _, 13 * left + 13, refl, omega,
+                within 0 i omega (_, ev_la _,
+                  (refl, _, 13 * left + 12, refl, omega,
+                    within 1 i omega (_, ev_lb _,
+                      (refl, _, 13 * left + 11, refl, omega,
+                        (refl, _, 13 * left + 10, refl, omega,
+                          (refl, _, 13 * left + 9, refl, omega,
+                            (refl, _, 13 * left + 8, refl, omega,
+                              (refl, _, 13 * left + 7, refl, omega,
+                                (refl, _, 13 * left + 6, refl, omega,
+                                  within 0 i omega (_, ev_sa _,
+                                    (refl, _, 13 * left + 5, refl, omega,
+                                      within 1 i omega (_, ev_sb _,
+                                        (refl, _, 13 * left + 4, refl, omega,
+                                          (_, 13 * left + 3, refl, omega, next_iter))))))))))))))))))
+
+  pub runs_wl : (entry : Entry)
+      → IsValid (array (unsigned size64) (length a)) a
+      → IsValid (array (unsigned size64) (length b)) b
+      → IsEntry entry call
+      → let areas = areas_of entry call 0 in
+        RunsWithLeakage code (rights_to areas)
+          (λ s m. IsExit entry call none s λ k. element (area_at areas k) m)
+          code (registers_at entry) entry.memory
+          (expected_trace (entry.general rdi) (entry.general rdx) (length a))
+          (expected_steps (length a))
+  runs_wl entry a_valid b_valid known =
+      let passes = known.passes in
+      let r9_init : (0 + 2 ^ 64 - entry.general r8) % 2 ^ 64
+          ≡ cond (eqb choice 1) (2 ^ 64 - 1) 0 =
+        elim is_bit [ inl c0 ↦ grind_qf | inr c1 ↦ grind_qf ] in
+      let start =
+        loop_step entry a_valid b_valid omega (length a) 0 _ _ omega (record {
+          kept = refl;
+          regs = (refl, refl, omega, refl, r9_init, omega);
+          a_done = λ _ hj. absurd omega;
+          a_left = λ _ _ _. refl;
+          b_done = λ _ hj. absurd omega;
+          b_left = λ _ _ _. refl;
+        }) in
+      wl_begin {result = none} known
+        (refl, _, 13 * length a + 5, refl, omega,
+          (refl, _, 13 * length a + 4, refl, omega,
+            (refl, _, 13 * length a + 3, refl, omega, start)))
+
+  pub implements :
+      IsValid (array (unsigned size64) (length a)) a
+      → IsValid (array (unsigned size64) (length b)) b
+      → Implements (record { code = code; Claims = cswap_claims }) args none
+          λ _ left.
+            (i : ℕ) → i < length a
+            → (at64 left.0 i ≡ cond (eqb choice 1) (at64 b i) (at64 a i))
+              × (at64 left.1.0 i ≡ cond (eqb choice 1) (at64 a i) (at64 b i))
+  implements a_valid b_valid = record {
+    result = tt;
+    left = cswap_left a b choice;
+    is_valid = (tt,
+      ((cond_len choice b a (sym same_len),
+          λ i hi. cond_elem choice b a b_valid.1 a_valid.1 i (rw (cond_len choice b a (sym same_len)) hi)),
+        ((cond_len choice a b same_len,
+          λ i hi. cond_elem choice a b a_valid.1 b_valid.1 i (rw (cond_len choice a b same_len) hi)),
+          tt)));
+    is_allowed = λ i hi. (cond_at choice b a i, cond_at choice a b i);
+    is_only = λ _ others valid each.
+        let eq0 = ext_get_or 0 others.0 (cswap_left a b choice).0
+              (valid.1.0.0 ∙ sym (cond_len choice b a (sym same_len)))
+              (λ i hi. (each i (rw (← valid.1.0.0) hi)).0 ∙ sym (cond_at choice b a i)) in
+        let eq1 = ext_get_or 0 others.1.0 (cswap_left a b choice).1.0
+              (valid.1.1.0.0 ∙ sym (cond_len choice a b same_len))
+              (λ i hi. (each i (rw same_len (rw (← valid.1.1.0.0) hi))).1 ∙ sym (cond_at choice a b i)) in
+        (refl, (λ i. (eq0 i, (eq1 i, tt))));
+    computes = record {
+      floats_fit = omega;
+      runs = λ entry known. wl_sound (runs_wl entry a_valid b_valid known);
+    };
+  }
+
+pub claims : cswap_claims
+claims = λ a b choice same_len is_bit entry a_valid b_valid known.
+    runs_wl a b choice same_len is_bit entry a_valid b_valid known

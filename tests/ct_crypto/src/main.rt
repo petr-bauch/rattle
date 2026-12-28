@@ -1,0 +1,191 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! Verified constant-time and exact-instruction-count cryptographic kernels
+//! using `asm fn` and `Body.Claims` (x86-64-v3 / BMI2).
+
+#![targets("x86_64-linux")]
+#![total]
+
+/// Constant-time conditional swap of two equal-length `u64` slices.
+///
+/// Functional contract: swaps `a[i]` and `b[i]` iff `choice == 1`.
+/// `Body.Claims` contract (proved in `proofs/CSwap.antt`):
+///   - every executed instruction is in the CT whitelist (`is_ct_operation`),
+///   - exact leakage trace depends only on `(a_base, b_base, a.len())`,
+///   - exact instruction count is `13 * a.len() + 6` for every secret `choice ∈ {0, 1}`.
+pub asm fn cswap_u64(a: &mut [u64], b: &mut [u64], choice: u64)
+    requires len { length a.old ≡ length b.old }
+    requires bit { (choice ≡ 0) ⊎ (choice ≡ 1) }
+    ensures { specs.IsSwapped a.old b.old choice a.new b.new }
+    for "x86-64-v3" { specs.cswap_body }
+{
+    let n = a.len();
+    let mask = 0u64.wrapping_sub(choice);
+    let mut i = 0;
+    while i < n {
+        let ai = a[i];
+        let bi = b[i];
+        let delta = (bi ^ ai) & mask;
+        a[i] = ai ^ delta;
+        b[i] = bi ^ delta;
+        i += 1;
+    }
+}
+
+/// ChaCha20 quarter-round (RFC 8439 §2.1) in straight-line BMI2 assembly.
+///
+/// Functional contract: updates `state` according to RFC 8439 §2.1.
+/// `Body.Claims` contract (proved in `proofs/ChaCha20.antt`):
+///   - syntactically straight-line (`is_straight_line code ≡ true`),
+///   - every executed instruction is in the CT whitelist,
+///   - exact leakage trace depends only on `state`'s base address (`rdi`),
+///   - exact instruction count is `21`.
+pub asm fn chacha20_qr(state: &mut [u32; 4])
+    ensures { specs.IsQuarterRound state.old state.new }
+    for "x86-64-v3" { specs.chacha_body }
+{
+    let (mut a, mut b, mut c, mut d) = (state[0], state[1], state[2], state[3]);
+
+    a = a.wrapping_add(b);
+    d = (d ^ a).rotate_left(16);
+
+    c = c.wrapping_add(d);
+    b = (b ^ c).rotate_left(12);
+
+    a = a.wrapping_add(b);
+    d = (d ^ a).rotate_left(8);
+
+    c = c.wrapping_add(d);
+    b = (b ^ c).rotate_left(7);
+
+    state[0] = a;
+    state[1] = b;
+    state[2] = c;
+    state[3] = d;
+}
+
+/// Full ChaCha20 block function (RFC 8439 §2.3) in 128-bit AVX2 assembly.
+///
+/// Functional contract: writes 20 rounds + feedforward of `state` into `out`.
+/// `Body.Claims` contract (proved in `proofs/ChaCha20Block.antt`):
+///   - every executed instruction is in the CT whitelist (`is_ct_operation`),
+///   - exact leakage trace depends only on `(state_base, out_base)` = `(rdi, rsi)`,
+///   - exact instruction count is `516` (5 prologue + 10 × 50 loop + 11 epilogue).
+pub asm fn chacha20_block(state: &[u32; 16], out: &mut [u32; 16])
+    ensures { specs.IsChaChaBlock state.now out.new }
+    for "x86-64-v3" { specs.chacha_block_body }
+{
+    let mut w: [u32; 16] = [0; 16];
+    let mut i = 0;
+    while i < 16 {
+        w[i] = state[i];
+        i += 1;
+    }
+
+    let mut r: usize = 0;
+    while r < 10 {
+        let mut q = [w[0], w[4], w[8], w[12]];
+        chacha20_qr(&mut q);
+        w[0] = q[0]; w[4] = q[1]; w[8] = q[2]; w[12] = q[3];
+
+        q = [w[1], w[5], w[9], w[13]];
+        chacha20_qr(&mut q);
+        w[1] = q[0]; w[5] = q[1]; w[9] = q[2]; w[13] = q[3];
+
+        q = [w[2], w[6], w[10], w[14]];
+        chacha20_qr(&mut q);
+        w[2] = q[0]; w[6] = q[1]; w[10] = q[2]; w[14] = q[3];
+
+        q = [w[3], w[7], w[11], w[15]];
+        chacha20_qr(&mut q);
+        w[3] = q[0]; w[7] = q[1]; w[11] = q[2]; w[15] = q[3];
+
+        q = [w[0], w[5], w[10], w[15]];
+        chacha20_qr(&mut q);
+        w[0] = q[0]; w[5] = q[1]; w[10] = q[2]; w[15] = q[3];
+
+        q = [w[1], w[6], w[11], w[12]];
+        chacha20_qr(&mut q);
+        w[1] = q[0]; w[6] = q[1]; w[11] = q[2]; w[12] = q[3];
+
+        q = [w[2], w[7], w[8], w[13]];
+        chacha20_qr(&mut q);
+        w[2] = q[0]; w[7] = q[1]; w[8] = q[2]; w[13] = q[3];
+
+        q = [w[3], w[4], w[9], w[14]];
+        chacha20_qr(&mut q);
+        w[3] = q[0]; w[4] = q[1]; w[9] = q[2]; w[14] = q[3];
+
+        r += 1;
+    }
+
+    let mut j = 0;
+    while j < 16 {
+        out[j] = w[j].wrapping_add(state[j]);
+        j += 1;
+    }
+}
+
+/// Runs RFC 8439 §2.1.1 quarter-round, §2.3.2 full block, and `cswap_u64` checks.
+/// Returns 0 if all checks pass, or a nonzero error code otherwise.
+fn main() -> u8 {
+    // 1. RFC 8439 §2.1.1 ChaCha20 quarter-round test vector.
+    let mut st: [u32; 4] = [0x1111_1111, 0x0102_0304, 0x9b8d_6f43, 0x0123_4567];
+    chacha20_qr(&mut st);
+    if st[0] != 0xea2a_92f4
+        || st[1] != 0xcb1c_f8ce
+        || st[2] != 0x4581_472e
+        || st[3] != 0x5881_c4bb
+    {
+        return 1;
+    }
+
+    // 2. cswap_u64 with choice == 0 (no swap).
+    let mut a: [u64; 4] = [0x0102_0304_0506_0708, 0x1111, 0x2222, 0x3333];
+    let mut b: [u64; 4] = [0xfedc_ba98_7654_3210, 0xaaaa, 0xbbbb, 0xcccc];
+    cswap_u64(&mut a, &mut b, 0);
+    if a[0] != 0x0102_0304_0506_0708 || b[0] != 0xfedc_ba98_7654_3210
+        || a[3] != 0x3333 || b[3] != 0xcccc
+    {
+        return 2;
+    }
+
+    // 3. cswap_u64 with choice == 1 (swap).
+    cswap_u64(&mut a, &mut b, 1);
+    if a[0] != 0xfedc_ba98_7654_3210 || b[0] != 0x0102_0304_0506_0708
+        || a[3] != 0xcccc || b[3] != 0x3333
+    {
+        return 3;
+    }
+
+    // 4. cswap_u64 on empty slices.
+    let mut e1: [u64; 0] = [];
+    let mut e2: [u64; 0] = [];
+    cswap_u64(&mut e1, &mut e2, 1);
+
+    // 5. RFC 8439 §2.3.2 ChaCha20 block test vector.
+    let block_in: [u32; 16] = [
+        0x6170_7865, 0x3320_646e, 0x7962_2d32, 0x6b20_6574,
+        0x0302_0100, 0x0706_0504, 0x0b0a_0908, 0x0f0e_0d0c,
+        0x1312_1110, 0x1716_1514, 0x1b1a_1918, 0x1f1e_1d1c,
+        0x0000_0001, 0x0900_0000, 0x4a00_0000, 0x0000_0000,
+    ];
+    let mut block_out: [u32; 16] = [0; 16];
+    chacha20_block(&block_in, &mut block_out);
+    let expected: [u32; 16] = [
+        0xe4e7_f110, 0x1559_3bd1, 0x1fdd_0f50, 0xc471_20a3,
+        0xc7f4_d1c7, 0x0368_c033, 0x9aaa_2204, 0x4e6c_d4c3,
+        0x4664_82d2, 0x09aa_9f07, 0x05d7_c214, 0xa202_8bd9,
+        0xd19c_12b5, 0xb94e_16de, 0xe883_d0cb, 0x4e3c_50a2,
+    ];
+    let mut k = 0;
+    while k < 16 {
+        if block_out[k] != expected[k] {
+            return 4;
+        }
+        k += 1;
+    }
+
+    0
+}

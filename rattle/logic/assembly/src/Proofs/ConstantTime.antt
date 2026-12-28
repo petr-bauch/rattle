@@ -1,0 +1,306 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Soundness, determinism, and symbolic stepper (`WlBlock`/`wl_begin`)
+-- for `RattleAssembly.ConstantTime.RunsWithLeakage`, reusing `RattleAssembly.Proofs.Running`.
+
+from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌/◌
+from RattleAssembly.Calls use
+    AreApart, Area, Entry, IsEntry, IsExit, Passed, Scalar, address_of, area_at, areas_of, element,
+    found_in, registers_at, rights_to
+from RattleAssembly.ConstantTime use
+    RunsWithLeakage, TakesWithLeakage, Trace, ev_branch, ev_jump, ev_load, ev_op, ev_ret, ev_store,
+    is_ct_operation, wl_branches, wl_jumps, wl_passes, wl_performs, wl_returns
+from RattleAssembly.Machine use
+    Instruction, Memory, Rights, Runs, Takes, after_label, branches, jump, jump_if, jumps, label,
+    passes, perform, performs, read, ret, returns, written
+from RattleAssembly.Operations use Condition, step_of, test
+from RattleAssembly.Proofs.Areas use contains
+from RattleAssembly.Proofs.Running use
+    Access, Contents, Job, Shows, areas_in, if_true, job, leaves, loaded, loads, stored, stores,
+    with_area, within
+from RattleAssembly.State use Registers, Step, bytes, done, load, only_if, store
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## 1. Soundness: `RunsWithLeakage` implies `RattleAssembly.Machine.Runs`
+
+pub takes_wl_sound : (rights : Rights) (step : Step) (m : Memory) (s' : Registers) (m' : Memory)
+    (evs : Trace)
+    → TakesWithLeakage rights step m s' m' evs
+    → Takes rights step m s' m'
+takes_wl_sound _ (done _) _ _ _ _ (es, em, _) = (es, em)
+takes_wl_sound rights (only_if _ next) m s' m' evs (h, rest) =
+    (h, takes_wl_sound rights next m s' m' evs rest)
+takes_wl_sound rights (load _ _ next) m s' m' _ (r, rest_evs, _, rest) =
+    (r, takes_wl_sound rights (next _) m s' m' rest_evs rest)
+takes_wl_sound rights (store _ _ _ next) m s' m' _ (w, rest_evs, _, rest) =
+    (w, takes_wl_sound rights next _ s' m' rest_evs rest)
+
+pub wl_sound : {code : List Instruction} {rights : Rights} {Done : Registers → Memory → Type 0}
+    {rest : List Instruction} {s : Registers} {m : Memory} {trace : Trace} {steps : ℕ}
+    → RunsWithLeakage code rights Done rest s m trace steps
+    → Runs code rights Done rest s m
+wl_sound (wl_returns d) = returns d
+wl_sound (wl_passes r) = passes (wl_sound r)
+wl_sound (wl_jumps r) = jumps (wl_sound r)
+wl_sound (wl_branches taken eq r) = branches taken eq (wl_sound r)
+wl_sound {rights = rights} (wl_performs s' m' _ t r) =
+    performs s' m' (takes_wl_sound rights _ _ s' m' _ t) (wl_sound r)
+
+-- ## 2. Determinism: same initial state yields identical trace and step count
+
+pub takes_wl_det : (rights : Rights) (step : Step) (m : Memory)
+    (s1 s2 : Registers) (m1 m2 : Memory) (e1 e2 : Trace)
+    → TakesWithLeakage rights step m s1 m1 e1
+    → TakesWithLeakage rights step m s2 m2 e2
+    → (s1 ≡ s2) × (m1 ≡ m2) × (e1 ≡ e2)
+takes_wl_det _ (done _) _ _ _ _ _ _ _ (es1, em1, ee1) (es2, em2, ee2) =
+    (es1 ∙ sym es2, em1 ∙ sym em2, ee1 ∙ sym ee2)
+takes_wl_det rights (only_if _ next) m s1 s2 m1 m2 e1 e2 (_, r1) (_, r2) =
+    takes_wl_det rights next m s1 s2 m1 m2 e1 e2 r1 r2
+takes_wl_det rights (load addr count next) m s1 s2 m1 m2 _ _ (_, re1, ee1, r1) (_, re2, ee2, r2) =
+    let (es, em, ere) = takes_wl_det rights (next (read addr count m)) m s1 s2 m1 m2 re1 re2 r1 r2 in
+    (es, em, ee1 ∙ ap (λ x. ev_load addr count ∷ x) ere ∙ sym ee2)
+takes_wl_det rights (store addr count val next) m s1 s2 m1 m2 _ _
+    (_, re1, ee1, r1) (_, re2, ee2, r2) =
+    let (es, em, ere) =
+      takes_wl_det rights next (written addr count val m) s1 s2 m1 m2 re1 re2 r1 r2
+    in
+    (es, em, ee1 ∙ ap (λ x. ev_store addr count ∷ x) ere ∙ sym ee2)
+
+some_inj : {a b : Bool} → some a ≡ some b → a ≡ b
+some_inj {a} {b} p = ap (elim [ some x ↦ x | none ↦ a ]) p
+
+wl_branch_det :
+    {code : List Instruction} {rights : Rights} {Done1 Done2 : Registers → Memory → Type 0}
+    {c : Condition} {n : ℕ} {rest : List Instruction}
+    {s : Registers} {m : Memory} {t1 t2 : Trace} {n1 n2 : ℕ} {b1 b2 : Bool}
+    → b1 ≡ b2
+    → ((r2 : RunsWithLeakage code rights Done2 (cond b1 (after_label n code) rest) s m t2 n2)
+        → (t1 ≡ t2) × (n1 ≡ n2))
+    → RunsWithLeakage code rights Done2 (cond b2 (after_label n code) rest) s m t2 n2
+    → (ev_branch b1 n ∷ t1 ≡ ev_branch b2 n ∷ t2) × (suc n1 ≡ suc n2)
+wl_branch_det p rec r2 =
+    let r2' = subst (λ b. RunsWithLeakage _ _ _ (cond b _ _) _ _ _ _) (sym p) r2 in
+    let (et, en) = rec r2' in
+    (grind_qf only (p, et), ap suc en)
+
+pub wl_deterministic :
+    {code : List Instruction} {rights : Rights} {Done1 Done2 : Registers → Memory → Type 0}
+    {rest : List Instruction} {s : Registers} {m : Memory}
+    {t1 t2 : Trace} {n1 n2 : ℕ}
+    → RunsWithLeakage code rights Done1 rest s m t1 n1
+    → RunsWithLeakage code rights Done2 rest s m t2 n2
+    → (t1 ≡ t2) × (n1 ≡ n2)
+wl_deterministic (wl_returns _) (wl_returns _) = (refl, refl)
+wl_deterministic (wl_passes r1) (wl_passes r2) = wl_deterministic r1 r2
+wl_deterministic (wl_jumps r1) (wl_jumps r2) =
+    let (et, en) = wl_deterministic r1 r2 in
+    (ap (λ x. ev_jump _ ∷ x) et, ap suc en)
+wl_deterministic {Done1 = Done1} {rest = jump_if c _ ∷ _}
+    (wl_branches taken1 eq1 r1) (wl_branches taken2 eq2 r2) =
+    wl_branch_det {Done1 = Done1} {c = c} (some_inj (sym eq1 ∙ eq2))
+      (λ r2'. wl_deterministic r1 r2') r2
+wl_deterministic {code = code} {rights = rights} {Done1 = Done1} {Done2 = Done2}
+    {rest = perform op ∷ rest} {t1 = t1} {t2 = t2} {n1 = n1} {n2 = n2}
+    (wl_performs {trace = rt1} {steps = rn1} s1 m1 _ tw1 r1)
+    (wl_performs {trace = rt2} {steps = rn2} s2 m2 _ tw2 r2) =
+    let (es, em, ee) = takes_wl_det rights _ _ s1 s2 m1 m2 _ _ tw1 tw2 in
+    let r2' = subst {A = Registers × Memory}
+          (λ x. RunsWithLeakage code rights Done2 rest x.0 x.1 rt2 rn2)
+          {x = (s2, m2)} {y = (s1, m1)} (λ i. (sym es i, sym em i)) r2
+    in
+    let (et, en) = wl_deterministic r1 r2' in
+    let ee' = ap (λ x. x ++ rt1) ee ∙ ap (λ y. _ ++ y) et in
+    (ap (λ x. ev_op op ∷ x) ee', ap suc en)
+
+-- ## 3. Symbolic stepper for `RunsWithLeakage`
+
+abbrev pub WlNeeds :
+    List Area → Step → Contents → (Registers → Contents → Trace → ℕ → Type 0)
+    → Trace → ℕ → Type 0
+WlNeeds _ (done s) c Then trace steps = Then s c trace steps
+WlNeeds areas (only_if holds next) c Then trace steps =
+    (holds ≡ true) × WlNeeds areas next c Then trace steps
+WlNeeds areas (load address total next) c Then trace steps =
+    Access areas address total λ area index.
+      let size = (area_at areas area).size in
+      (rest_trace : Trace)
+      × (trace ≡ ev_load address total ∷ rest_trace)
+      × WlNeeds areas (next (loaded size index (total / bytes size) (c area))) c Then
+          rest_trace steps
+WlNeeds areas (store address total value next) c Then trace steps =
+    Access areas address total λ area index.
+      let size = (area_at areas area).size in
+      cond (area_at areas area).is_writable
+        ((rest_trace : Trace)
+          × (trace ≡ ev_store address total ∷ rest_trace)
+          × WlNeeds areas next
+              (with_area area (stored size index (total / bytes size) value (c area)) c)
+              Then rest_trace steps)
+        ⊥
+
+abbrev pub WlRunsFrom :
+    Job → List Instruction → Registers → Contents → Trace → ℕ → Type 0
+WlRunsFrom it rest s c trace steps =
+    (m : Memory)
+    → AreApart (areas_in it)
+    → Shows (areas_in it) m c
+    → RunsWithLeakage it.code (rights_to (areas_in it))
+        (λ s m. IsExit it.entry it.arguments it.result s λ k. element (area_at (areas_in it) k) m)
+        rest s m trace steps
+
+pub record WlFinishes (it : Job) (rest : List Instruction) (s : Registers) (c : Contents)
+    (trace : Trace) (steps : ℕ) : Type 0 where
+  pub runs : WlRunsFrom it rest s c trace steps
+
+abbrev pub WlFrom : Job → (n : ℕ) → Registers → Contents → Trace → ℕ → Type 0
+WlFrom it n = WlFinishes it (after_label n it.code)
+
+abbrev pub WlBranches : Option Bool → (Taken Passed : Type 0) → Type 0
+WlBranches none _ _ = ⊥
+WlBranches (some holds) Taken Passed = (holds ≡ true → Taken) × (holds ≡ false → Passed)
+
+abbrev pub WlBlock :
+    Job → List Instruction → Registers → Contents → Trace → ℕ → Type 0
+WlBlock _ [] _ _ _ _ = ⊥
+WlBlock it (label _ ∷ rest) s c trace steps = WlFinishes it rest s c trace steps
+WlBlock it (jump n ∷ _) s c trace steps =
+    (rest_trace : Trace) × (rest_steps : ℕ)
+    × (trace ≡ ev_jump n ∷ rest_trace) × (steps ≡ suc rest_steps)
+    × WlFrom it n s c rest_trace rest_steps
+WlBlock it (jump_if condition n ∷ rest) s c trace steps =
+    WlBranches (test condition s.flags)
+      ((rest_trace : Trace) × (rest_steps : ℕ)
+        × (trace ≡ ev_branch true n ∷ rest_trace) × (steps ≡ suc rest_steps)
+        × WlFrom it n s c rest_trace rest_steps)
+      ((rest_trace : Trace) × (rest_steps : ℕ)
+        × (trace ≡ ev_branch false n ∷ rest_trace) × (steps ≡ suc rest_steps)
+        × WlBlock it rest s c rest_trace rest_steps)
+WlBlock it (ret ∷ _) s c trace steps =
+    (trace ≡ [ ev_ret ]) × (steps ≡ 1) × IsExit it.entry it.arguments it.result s c
+WlBlock it (perform operation ∷ rest) s c trace steps =
+    (is_ct_operation operation ≡ true)
+    × (rest_trace : Trace) × (rest_steps : ℕ)
+    × (trace ≡ ev_op operation ∷ rest_trace) × (steps ≡ suc rest_steps)
+    × WlNeeds (areas_in it) (step_of operation s) c (WlBlock it rest) rest_trace rest_steps
+
+wl_takes : (areas : List Area)
+    → AreApart areas
+    → (step : Step) (m : Memory) (c : Contents)
+    → (Then : Registers → Contents → Trace → ℕ → Type 0)
+    → (trace : Trace) (steps : ℕ)
+    → Shows areas m c
+    → WlNeeds areas step c Then trace steps
+    → (s' : Registers) × (m' : Memory) × (c' : Contents) × (step_evs : Trace) × (rest_evs : Trace)
+      × (trace ≡ step_evs ++ rest_evs)
+      × TakesWithLeakage (rights_to areas) step m s' m' step_evs
+      × Shows areas m' c'
+      × Then s' c' rest_evs steps
+wl_takes areas _ (done s) m c Then trace steps shows met =
+    (s, m, c, [], trace, refl, (refl, refl, refl), shows, met)
+wl_takes areas are_apart (only_if _ next) m c Then trace steps shows met =
+    let later = wl_takes areas are_apart next m c Then trace steps shows met.1 in
+    (later.0, later.1, later.2, later.3, later.4, later.5,
+      (met.0, later.6), later.7, later.8)
+wl_takes areas are_apart (load address total next) m c Then trace steps shows
+    (within area index is_at (rest_trace, eq_tr, met)) =
+    let it = area_at areas area in
+    let same : read address total m ≡ loaded it.size index (total / bytes it.size) (c area) =
+      (λ i. read (is_at.0 i) (is_at.2 i) m) ∙ loads areas area index _ m c shows is_at.1 in
+    let later = wl_takes areas are_apart (next (read address total m)) m c Then rest_trace steps
+          shows (rw same met) in
+    (later.0, later.1, later.2, ev_load address total ∷ later.3, later.4,
+      eq_tr ∙ ap (λ x. ev_load address total ∷ x) later.5,
+      ((λ k is_in. (area, rw is_at.0 (contains it index _ k is_at.1 (omega is_at.2)))),
+        later.3, refl, later.6),
+      later.7, later.8)
+wl_takes areas are_apart (store address total value next) m c Then trace steps shows
+    (within area index is_at met) =
+    let it = area_at areas area in
+    let (is_w, (rest_trace, eq_tr, rest_met)) = if_true it.is_writable _ met in
+    let same : written address total value m
+        ≡ written (address_of it index) (bytes it.size * (total / bytes it.size)) value m =
+      λ i. written (is_at.0 i) (is_at.2 i) value m in
+    let after = with_area area (stored it.size index (total / bytes it.size) value (c area)) c in
+    let later =
+      wl_takes areas are_apart next (written address total value m) after Then rest_trace steps
+        (subst (λ m. Shows areas m after) (sym same)
+          (stores areas area index _ m c shows is_at.1 are_apart is_w value))
+        rest_met in
+    (later.0, later.1, later.2, ev_store address total ∷ later.3, later.4,
+      eq_tr ∙ ap (λ x. ev_store address total ∷ x) later.5,
+      ((λ k is_in. (area, rw is_at.0 (contains it index _ k is_at.1 (omega is_at.2)), is_w)),
+        later.3, refl, later.6),
+      later.7, later.8)
+
+wl_decided : (known : Option Bool) (Taken Passed : Type 0)
+    → WlBranches known Taken Passed
+    → ((known ≡ some true) × Taken) ⊎ ((known ≡ some false) × Passed)
+wl_decided none _ _ never = absurd never
+wl_decided (some true) _ _ both = inl (refl, both.0 refl)
+wl_decided (some false) _ _ both = inr (refl, both.1 refl)
+
+subst_ts :
+    {code : List Instruction} {rights : Rights} {Done : Registers → Memory → Type 0}
+    {rest : List Instruction} {s : Registers} {m : Memory}
+    {t1 t2 : Trace} {n1 n2 : ℕ}
+    → t1 ≡ t2 → n1 ≡ n2
+    → RunsWithLeakage code rights Done rest s m t1 n1
+    → RunsWithLeakage code rights Done rest s m t2 n2
+subst_ts {code = code} {rights = rights} {Done = Done} {rest = rest} {s = s} {m = m} et en r =
+    subst {A = Trace × ℕ} (λ x. RunsWithLeakage code rights Done rest s m x.0 x.1)
+      (λ i. (et i, en i)) r
+
+wl_runs : (it : Job) (rest : List Instruction) (s : Registers) (c : Contents)
+    (trace : Trace) (steps : ℕ)
+    → WlBlock it rest s c trace steps
+    → WlRunsFrom it rest s c trace steps
+wl_runs it [] s c _ _ met _ _ _ = absurd met
+wl_runs it (label _ ∷ _) s c _ _ met m are_apart shows = wl_passes (met.runs m are_apart shows)
+wl_runs it (jump n ∷ _) s c trace steps (rt, rs, et, es, met) m are_apart shows =
+    subst_ts (sym et) (sym es) (wl_jumps (met.runs m are_apart shows))
+wl_runs it (jump_if condition n ∷ rest) s c trace steps met m are_apart shows =
+    elim (wl_decided (test condition s.flags) _ _ met) [
+      | inl (eq, (rt, rs, et, es, taken)) ↦
+          subst_ts (sym et) (sym es) (wl_branches true eq (taken.runs m are_apart shows))
+      | inr (eq, (rt, rs, et, es, passed)) ↦
+          subst_ts (sym et) (sym es)
+            (wl_branches false eq (wl_runs it rest s c rt rs passed m are_apart shows))
+    ]
+wl_runs it (ret ∷ _) s c trace steps (et, es, exit) m are_apart shows =
+    subst_ts (sym et) (sym es)
+      (wl_returns (exit.0, exit.1,
+        leaves it.entry (areas_in it) m c shows it.arguments 0 0
+          (λ i. ap (area_at (areas_in it)) omega) exit.2))
+wl_runs it (perform operation ∷ rest) s c trace steps (ct, rt, rs, et, es, needs) m are_apart
+    shows =
+    let next = wl_takes (areas_in it) are_apart (step_of operation s) m c (WlBlock it rest)
+          rt rs shows needs in
+    let tr_eq : ev_op operation ∷ (next.3 ++ next.4) ≡ trace =
+      ap (λ x. ev_op operation ∷ x) (sym next.5) ∙ sym et in
+    subst_ts tr_eq (sym es)
+      (wl_performs next.0 next.1 ct next.6
+        (wl_runs it rest next.0 next.2 next.4 rs next.8 next.1 are_apart next.7))
+
+pub wl_run : {it : Job} {rest : List Instruction} {s : Registers} {c : Contents}
+    {trace : Trace} {steps : ℕ}
+    → WlBlock it rest s c trace steps
+    → WlFinishes it rest s c trace steps
+wl_run met = record { runs = wl_runs _ _ _ _ _ _ met }
+
+pub wl_begin : {code : List Instruction} {arguments : List Passed} {result : Option Scalar}
+    {entry : Entry} {trace : Trace} {steps : ℕ}
+    → IsEntry entry arguments
+    → WlBlock (job code arguments result entry) code (registers_at entry)
+        (found_in entry arguments) trace steps
+    → let areas = areas_of entry arguments 0 in
+      RunsWithLeakage code (rights_to areas)
+        (λ s m. IsExit entry arguments result s λ k. element (area_at areas k) m)
+        code (registers_at entry) entry.memory trace steps
+wl_begin known met =
+    wl_runs _ _ _ _ _ _ met _ known.are_apart known.holds

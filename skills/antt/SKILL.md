@@ -172,7 +172,7 @@ Prefer the native one. Match on `zero` and `suc n` in both. Write an index as `s
 
 Slips that AnTT may accept with another meaning:
 
-- A pattern name that is no constructor in scope binds a variable and matches everything: a typo, a constructor not imported, a defined constant, `refl`. Read the warnings. `yes` and `no` are constructors, so don't use them as variables.
+- A pattern name that is no constructor in scope binds a variable and matches everything: a typo, a constructor not imported, a defined constant, `refl`. Read the warnings. `yes`, `no`, `left`, `right` and `imm` (from `RattleAssembly`) are constructors when in scope, so don't use them as parameter names.
 - `elim t [ … ]` does not refine the goal. For a goal that names `t` use clauses, the function form `elim [ … ]`, or `elim t as (λ x. M x) [ … ]`.
 - In nested `elim`s, give each case's variables new names, since a reused one hides the outer value.
 - `A × B × C` is one triple, not nested pairs. `(x : A) × P x → Q` is `((x : A) × P x) → Q`.
@@ -219,11 +219,12 @@ Names follow Lean's, respelled: snake case, and a dash between two names. So `ad
 | expected `ℕ`, found `std.Nat.ℕ` | the two kinds are mixed: take the function or lemma from `native` |
 | `unsolved ?k` | write what "to decide it" shows: `f {x = e}`, or the term for `_` |
 | `CannotInfer`, `ExpectedRecord`, `ExpectedFunctionType` | a numeral, tuple, `λ`, `elim` or tactic has no type: use a typed `let`, `zero` for `0`, or `◌≡◌ {A = ℕ} 1 1` |
-| a tactic's goal "is not yet determined" | write the `_` or implicit around the call; a tactic never chooses it |
+| `expected × after the Σ binder` | inline type ascription `(e : T)` is invalid (e.g. `elim (omega : P)` or `subst … (omega : a ≡ b)`); bind `let x : T = e in …` |
+| a tactic's goal "is not yet determined" | write the `_` or implicit around the call (especially next to `∙`); a tactic never chooses it |
 | `ImplicitNotDetermined` | make the argument explicit |
 | "(not in scope)" in a context | bind it on the left: `f {A} ⦃m⦄ x = …` |
 | `ConstructorOfWrongType` at `refl` | import `refl` from `std.Path` |
-| `NotStructural` | recurse on a part of the pattern, written in the call and not through a `let` |
+| `NotStructural` | recurse on a part of the pattern, written in the call and not through a `let`; in 2-derivation proofs, `subst` the non-recursing derivation instead of the recursion argument |
 | `MissingCases` | paste the clause that it prints |
 | `IndexEquationNotSolved` | write `suc n` for `n + 1`; else make the index a variable and pass an equation |
 | `RewriteNoOccurrence` | look at the goal with `?`; reorder the list, give arguments, or unfold |
@@ -242,6 +243,7 @@ A `where` helper needs a signature, takes no `unfolding` line or `abbrev`, and c
 4. If a tactic "broke off" or "stopped at its own limit", give it less: `only (…)`, lemmas with arguments, a step stated as a lemma. No flag changes its budget; `steps n` at the end of the call does. Only raise it: below the default, the call drops its last tries.
 5. Raise `--step-limit N` only if the cost grows in proportion to the input. It rechecks the imports.
 6. Don't compute on an indexed value that `subst` or `rw` has moved.
+7. For long straight-line assembly blocks (e.g. 20-op vector rounds), define `abbrev` register-step helpers matching `step_of` verbatim so the block lemma checks by `refl` without display/step blowup.
 
 ## Where to read more
 

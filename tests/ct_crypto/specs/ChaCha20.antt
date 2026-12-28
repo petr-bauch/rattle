@@ -1,0 +1,146 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- ChaCha20 quarter-round (RFC 8439 §2.1) in straight-line BMI2/x86-64-v3 assembly.
+-- Proves syntactic branch-freedom, constant 21-instruction execution, and
+-- secret-independent memory-access trace depending only on the base pointer `rdi`.
+
+from Prim.Native.Nat use bit_xor, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
+from RattleAssembly.Body use
+    Argument, Body, IsValid, array, passed, unique, unsigned
+from RattleAssembly.Calls use
+    Entry, IsEntry, IsExit, area_at, areas_of, element, registers_at, rights_to
+from RattleAssembly.Machine use Instruction
+from RattleAssembly.Notation use
+    add, at, mem, mov, narrow, r10, r11, r8, r9, rdi, reg, ret, rorx, size32, store, xor
+from RattleAssembly.Operands use width32
+from RattleAssembly.Operations use scalar
+use RattleAssembly.Scalar as S
+from RattleAssembly.ConstantTime use
+    RunsWithLeakage, Trace, ev_load, ev_op, ev_ret, ev_store, is_straight_line
+from native.List use get_or
+from std.Bool use true
+from std.List use List, [], ◌∷◌
+from std.Option use none
+from std.Path use ◌≡◌
+
+-- ## RFC 8439 §2.1 specification
+
+abbrev pub add32 : ℕ → ℕ → ℕ
+add32 x y = (x + y) % 2 ^ 32
+
+abbrev pub rotl32 : ℕ → ℕ → ℕ
+rotl32 x k = (x * 2 ^ k) % 2 ^ 32 + x / 2 ^ (32 - k)
+
+abbrev pub qr_step : ℕ → ℕ → ℕ → ℕ → (ℕ × ℕ × ℕ × ℕ)
+qr_step a b c d =
+    let a1 = add32 a b in
+    let d1 = rotl32 (bit_xor d a1) 16 in
+    let c1 = add32 c d1 in
+    let b1 = rotl32 (bit_xor b c1) 12 in
+    let a2 = add32 a1 b1 in
+    let d2 = rotl32 (bit_xor d1 a2) 8 in
+    let c2 = add32 c1 d2 in
+    let b2 = rotl32 (bit_xor b1 c2) 7 in
+    (a2, b2, c2, d2)
+
+abbrev pub qr_list : List ℕ → List ℕ
+qr_list st =
+    let (a, b, c, d) =
+      qr_step (get_or st 0 0) (get_or st 1 0) (get_or st 2 0) (get_or st 3 0)
+    in
+    [ a, b, c, d ]
+
+abbrev pub IsQuarterRound : List ℕ → List ℕ → Type 0
+IsQuarterRound old new = new ≡ qr_list old
+
+-- ## Straight-line assembly code (21 instructions, 0 jumps, 0 branches)
+--
+-- ABI: `state: &mut [u32; 4]` passed by pointer in `rdi`.
+-- Registers: a = r8d, b = r9d, c = r10d, d = r11d (all caller-saved).
+-- Note: `rotl32(x, k) == ror32(x, 32 - k)`, implemented via BMI2 `RORX`.
+abbrev pub code : List Instruction
+code =
+    narrow (mov r8 (mem (at rdi 0)))
+    ∷ narrow (mov r9 (mem (at rdi 4)))
+    ∷ narrow (mov r10 (mem (at rdi 8)))
+    ∷ narrow (mov r11 (mem (at rdi 12)))
+    ∷ narrow (add r8 (reg r9))
+    ∷ narrow (xor r11 (reg r8))
+    ∷ narrow (rorx r11 (reg r11) 16)
+    ∷ narrow (add r10 (reg r11))
+    ∷ narrow (xor r9 (reg r10))
+    ∷ narrow (rorx r9 (reg r9) 20)
+    ∷ narrow (add r8 (reg r9))
+    ∷ narrow (xor r11 (reg r8))
+    ∷ narrow (rorx r11 (reg r11) 24)
+    ∷ narrow (add r10 (reg r11))
+    ∷ narrow (xor r9 (reg r10))
+    ∷ narrow (rorx r9 (reg r9) 25)
+    ∷ store size32 (at rdi 0) r8
+    ∷ store size32 (at rdi 4) r9
+    ∷ store size32 (at rdi 8) r10
+    ∷ store size32 (at rdi 12) r11
+    ∷ ret
+    ∷ []
+
+-- ## Exact trace & instruction count (depends only on base pointer `rdi`)
+
+abbrev pub expected_trace : (base : ℕ) → Trace
+expected_trace base =
+    [ ev_op (scalar (S.move size32 r8 (mem (at rdi 0))))
+    , ev_load base 4
+    , ev_op (scalar (S.move size32 r9 (mem (at rdi 4))))
+    , ev_load (base + 4) 4
+    , ev_op (scalar (S.move size32 r10 (mem (at rdi 8))))
+    , ev_load (base + 8) 4
+    , ev_op (scalar (S.move size32 r11 (mem (at rdi 12))))
+    , ev_load (base + 12) 4
+    , ev_op (scalar (S.binary S.plus width32 r8 (reg r9)))
+    , ev_op (scalar (S.binary S.xor_bits width32 r11 (reg r8)))
+    , ev_op (scalar (S.rotate_right width32 r11 (reg r11) 16))
+    , ev_op (scalar (S.binary S.plus width32 r10 (reg r11)))
+    , ev_op (scalar (S.binary S.xor_bits width32 r9 (reg r10)))
+    , ev_op (scalar (S.rotate_right width32 r9 (reg r9) 20))
+    , ev_op (scalar (S.binary S.plus width32 r8 (reg r9)))
+    , ev_op (scalar (S.binary S.xor_bits width32 r11 (reg r8)))
+    , ev_op (scalar (S.rotate_right width32 r11 (reg r11) 24))
+    , ev_op (scalar (S.binary S.plus width32 r10 (reg r11)))
+    , ev_op (scalar (S.binary S.xor_bits width32 r9 (reg r10)))
+    , ev_op (scalar (S.rotate_right width32 r9 (reg r9) 25))
+    , ev_op (scalar (S.put size32 (at rdi 0) r8))
+    , ev_store base 4
+    , ev_op (scalar (S.put size32 (at rdi 4) r9))
+    , ev_store (base + 4) 4
+    , ev_op (scalar (S.put size32 (at rdi 8) r10))
+    , ev_store (base + 8) 4
+    , ev_op (scalar (S.put size32 (at rdi 12) r11))
+    , ev_store (base + 12) 4
+    , ev_ret
+    ]
+
+abbrev pub expected_steps : ℕ
+expected_steps = 21
+
+abbrev pub chacha_args : List ℕ → List Argument
+chacha_args st = [ unique (array (unsigned size32) 4) st ]
+
+pub record ChaChaClaims : Type 0 where
+  pub is_straight : is_straight_line code ≡ true
+  pub runs : (st : List ℕ) (entry : Entry)
+      → let args = chacha_args st in
+        let call = passed args (qr_list st, tt) in
+        let areas = areas_of entry call 0 in
+        IsValid (array (unsigned size32) 4) st
+        → IsEntry entry call
+        → RunsWithLeakage code (rights_to areas)
+            (λ s m. IsExit entry call none s λ k. element (area_at areas k) m)
+            code (registers_at entry) entry.memory
+            (expected_trace (entry.general rdi))
+            expected_steps
+
+abbrev pub chacha_claims : Type 0
+chacha_claims = ChaChaClaims
+
+abbrev pub body : Body
+body = record { code = code; Claims = ChaChaClaims }
