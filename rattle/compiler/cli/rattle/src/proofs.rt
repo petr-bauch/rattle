@@ -132,9 +132,22 @@ pub fn contracts(arguments: &Arguments<'_>, pool: &Pool) -> Result<(), String>
         .map_err(
             |errors|
                 panics_only_if { ⊥ }
-            { sources.render(&errors) },
+            { sources.render_maybe_json(&errors, arguments.error_json) },
         )?;
-    print_all(&printed)?;
+    {
+        use std::io::Write;
+        let mut text = String::new();
+        for line in &printed {
+            text.push_str(line);
+            if !line.ends_with('\n') {
+                text.push('\n');
+            }
+        }
+        match std::io::stdout().write_all(text.as_bytes()) {
+            Ok(()) => {}
+            Err(e) => return Err(e.to_string()),
+        }
+    }
     Ids::new().with_own()?;
     let passed = IdVec::<(), Contracts>::from_vec(passed);
     beside::write(arguments, &known, beside::PASSED, &passed, &mut inputs)?;
@@ -382,6 +395,7 @@ pub fn theorem(arguments: &Arguments<'_>, pool: &Pool) -> Result<(), String>
                 lists_only: arguments.lists_only,
                 dump: &arguments.dump_modules,
                 has_records: !arguments.records.is_empty(),
+                requires_contracts: arguments.requires_contracts,
             },
             &mut printed,
             arguments.limits.max_type_depth(),
@@ -390,11 +404,24 @@ pub fn theorem(arguments: &Arguments<'_>, pool: &Pool) -> Result<(), String>
         .map_err(
             |errors|
                 panics_only_if { ⊥ }
-            { sources.render(&errors) },
+            { sources.render_maybe_json(&errors, arguments.error_json) },
         );
 
     // The process is about to exit, so freeing these would only waste time.
-    print_all(&printed)?;
+    {
+        use std::io::Write;
+        let mut text = String::new();
+        for line in &printed {
+            text.push_str(line);
+            if !line.ends_with('\n') {
+                text.push('\n');
+            }
+        }
+        match std::io::stdout().write_all(text.as_bytes()) {
+            Ok(()) => {}
+            Err(e) => return Err(e.to_string()),
+        }
+    }
     std::mem::forget(sources);
     std::mem::forget((bodies, mir, batches, session));
     match proved? {
@@ -839,17 +866,3 @@ fn decode<T: Encode>(known: &KnownLogic, path: &str, file: &[u8]) -> Result<T, S
     encoding::from_bytes(contents).map_err(|_| disk::damaged(path))
 }
 
-/// Writes what listing and dumping asked for (function names, module outlines) to stdout.
-fn print_all(lines: &[String]) -> Result<(), String> {
-    use std::io::Write;
-
-    let mut out = std::io::stdout();
-    for line in lines {
-        out.write_all(line.as_bytes())
-            .map_err(|e| e.to_string())?;
-        if !line.ends_with('\n') {
-            out.write_all(b"\n").map_err(|e| e.to_string())?;
-        }
-    }
-    Ok(())
-}

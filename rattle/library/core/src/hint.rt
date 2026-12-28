@@ -1,7 +1,10 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
 
-//! Advice for the processor or an optimizer. Only `black_box` and `spin_loop` do anything yet.
+//! Advice for the processor or an optimizer, and branch-free helpers whose
+//! contracts state the mask or selection they compute. Check a built
+//! executable's disassembly for conditional branches with
+//! `tests/tools/ct_lint.py` in the Rattle repository.
 
 use crate::intrinsics;
 
@@ -26,6 +29,46 @@ pub fn select_unpredictable<T: Drop>(condition: bool, if_true: T, if_false: T) -
     ensures { result ≡ cond condition if_true if_false }
 {
     if condition { if_true } else { if_false }
+}
+
+/// The all-ones mask when `a >= b`, and zero otherwise. Branch-free: the
+/// comparison is widened to `u64` so the subtraction cannot borrow, and the
+/// mask is materialized by arithmetic alone.
+#[inline]
+pub const fn ct_ge_mask(a: u32, b: u32) -> u32
+    ensures { result ≡ cond (leb b a) 4294967295 0 }
+{
+    let d = a as u64 + 4294967296 - b as u64;
+    (d >> 32) as u32 * 4294967295
+}
+
+/// The all-ones mask when `a < b`, and zero otherwise.
+#[inline]
+pub const fn ct_lt_mask(a: u32, b: u32) -> u32
+    ensures { result ≡ cond (ltb a b) 4294967295 0 }
+{
+    let d = b as u64 + 4294967295 - a as u64;
+    (d >> 32) as u32 * 4294967295
+}
+
+/// The all-ones mask when `a == b`, and zero otherwise.
+#[inline]
+pub const fn ct_eq_mask(a: u32, b: u32) -> u32
+    ensures { result ≡ cond (eqb a b) 4294967295 0 }
+{
+    let d = a ^ b;
+    let nz = (d | 0u32.wrapping_sub(d)) >> 31;
+    (1 - nz) * 4294967295
+}
+
+/// Selects `a` when `mask` is all ones, and `b` when it is zero, with no
+/// branch on `mask`.
+#[inline]
+pub const fn ct_select(mask: u32, a: u32, b: u32) -> u32
+    ensures when_all { mask ≡ 4294967295 → result ≡ a }
+    ensures when_zero { mask ≡ 0 → result ≡ b }
+{
+    (mask & a) | (!mask & b)
 }
 
 #[inline]

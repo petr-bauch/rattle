@@ -161,6 +161,7 @@ max = record { returns = λ known. elim known.if-x-y.branch [ inl way ↦ grind_
 - **What is known**: `λ known. ..` is a closure, and its argument holds the facts that you can use. Here, `known.if-x-y.branch` says which way the `if` went.
 - **The proof**: `elim` is like `match`, with one arm for each branch of the `if`. Each arm calls `grind_qf`, a tactic that searches for a proof using equalities and arithmetic.
 - **Boilerplate**: Proof files like this one start with the same first two lines, and each proof passes along `{𝓁}`. The name after `mod` is `proofs` in `Lib.antt`, and usually the file's own name elsewhere. The `a` in `Rattle.a.crate.needs` is the crate's name.
+- **A `pub` name in `proofs/` answers that function**: a definition such as `pub max {𝓁} : needs.max-needs {𝓁}` is taken as `max`'s proof, not as an unrelated lemma. If a helper lemma happens to share a function's name, rename the lemma (for example `max-lemma`); the compiler refuses the ambiguous file and says so.
 
 You can write `?` for any part of a proof that you haven't finished, and the build will print what it needs there. You can also set [a default tactic](../compiler/proving/derivation/README.md#answers) in `proofs/Lib.antt`, which tries every goal that you haven't proven yourself.
 

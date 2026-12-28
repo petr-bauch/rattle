@@ -67,7 +67,7 @@ pub from Rattle.prover.crate.invariants.Contracts.Unchecked {𝓁} use
 pub from Rattle.prover.crate.invariants.Generated.Answers {𝓁} use
     generated-answers-impl-Answers-answer_once, generated-answers-impl-Answers-answers_any,
     generated-answers-impl-Answers-explain, generated-answers-impl-Answers-fill,
-    generated-answers-impl-Attempt-goals_left
+    generated-answers-impl-Answers-obligations, generated-answers-impl-Attempt-goals_left
 pub from Rattle.prover.crate.invariants.Generated {𝓁} use
     generated-beside, generated-blame_invariants, generated-functions_of, generated-prove_all,
     generated-ranged

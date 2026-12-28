@@ -293,6 +293,24 @@ echo 'pub from native.List use lengths as m-default_tactic' > "$work/Lib.antt"
 told 'mod m { fn f(a: u8) -> u8 { a / 2 + 1 } } fn g(a: u8) -> u8 { a / 2 + 1 }' \
   '`g` has goals that proofs/' "found 1 error"
 
+# `--error-format json` keeps each diagnostic whole, continuations included.
+echo 'pub from native.List use lengths as default_tactic' > "$work/Lib.antt"
+echo 'fn f(a: u8) -> u8 { a / 2 + 1 }' > "$work/main.rt"
+step contracts
+if step theorem --contracts "$work/contracts" "${proofs[@]}" --error-format json 2> "$work/errors"; then
+  echo "expected the theorem step to be refused"
+  exit 1
+fi
+grep -qF '"severity":"error"' "$work/errors" || { cat "$work/errors"; exit 1; }
+grep -qF 'goal overflow_add-result' "$work/errors" || { cat "$work/errors"; exit 1; }
+python3 -c 'import json, sys; d = json.load(open(sys.argv[1])); assert d and "goal overflow" in d[0]["message"] and "\n" in d[0]["message"], d' "$work/errors" \
+  || exit 1
+
+# A function with no contracts generates no goals; `--require-contracts` refuses it.
+echo 'fn f(a: u8) -> u8 { a.wrapping_add(1) } fn main() {}' > "$work/main.rt"
+step contracts
+refused "generated no proof goals" "${proofs[@]}" --require-contracts
+
 # proofs/ may answer a function that `--only` skips. That answer is checked, but no other is asked for.
 answer_g() {
   printf 'from RattleGenerated.Prelude use ThisTarget\nmod proofs ⦃this_target : ThisTarget⦄ where\nuse Rattle.app.crate.needs as needs\n%s\n' \

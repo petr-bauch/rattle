@@ -30,6 +30,13 @@ generated-answers-impl-Answers-explain = record {
       loops.Counted now.attempt-iterator-initial now.attempt-iterator λ attempt-2-index. Unit;
 }
 
+abbrev pub generated-answers-impl-Answers-obligations :
+    goal.generated-answers-impl-Answers-obligations-given {0}
+generated-answers-impl-Answers-obligations = record {
+  loop-attempt =
+      λ now. loops.Counted now.attempt-iterator-initial now.attempt-iterator λ attempt-index. Unit;
+}
+
 abbrev pub generated-answers-impl-Answers-fill : goal.generated-answers-impl-Answers-fill-given {0}
 generated-answers-impl-Answers-fill = record { loop-it = λ now. Unit; loop-parameter = λ now. Unit }
 

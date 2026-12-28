@@ -1,0 +1,5 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+-- Loop and recursion invariants for this crate go here.
+-- Add one as needed: `abbrev pub <fn> {𝓁} : <fn>-given {𝓁, _}`.
